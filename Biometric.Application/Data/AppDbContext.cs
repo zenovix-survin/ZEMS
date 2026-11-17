@@ -165,12 +165,22 @@ public class AppDbContext : DbContext
 
         //feedbaack
         modelBuilder.Entity<Feedback>()
-    .HasOne(f => f.Employee)
-    .WithMany()
-    .HasForeignKey(f => f.EmployeeId)
-    .OnDelete(DeleteBehavior.SetNull);
+      .HasOne(f => f.Employee)
+      .WithMany()
+      .HasForeignKey(f => f.EmployeeId)
+      .OnDelete(DeleteBehavior.SetNull);
 
         modelBuilder.Entity<Feedback>()
             .HasIndex(f => f.SubmittedAtUtc);
+
+        modelBuilder.Entity<LeaveAccrual>()
+     .HasIndex(x => new
+     {
+        x.EmployeeId,
+        x.Year,
+        x.Month,
+        x.LeaveType
+     })
+     .IsUnique();
     }
 }

@@ -18,6 +18,8 @@
             public int DocumentTypeId { get; set; }
             public string DocumentName { get; set; } = string.Empty;
             public string? Description { get; set; }
+            public bool IsUploaded { get; set; }
+            public string? FileName { get; set; }
         }
         public class DocumentTypeResponseDto
         {

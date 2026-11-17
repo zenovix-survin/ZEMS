@@ -55,10 +55,30 @@ public class LeaveService : ILeaveService
             throw new ArgumentException(
                 "The selected date range contains no eligible leave days.");
 
+        // Check available leave balance (Casual Leave / Paid Leave)
+        var year = dto.FromDate.Year;
+        var requestedType = dto.LeaveType.Trim();
+
+        var balance = await _context.LeaveBalances.FirstOrDefaultAsync(b =>
+    b.EmployeeId == employeeId &&
+    b.Year == year &&
+    b.LeaveType == requestedType);
+
+        var availableBalance = balance != null ? (balance.TotalAllowed - balance.Used) : 0m;
+        if (availableBalance <= 0m)
+        {
+            throw new InvalidOperationException("Your leave balance is 0. You cannot apply for leave.");
+        }
+
+        if (availableBalance < days)
+        {
+            throw new InvalidOperationException($"Insufficient leave balance. Available: {availableBalance} day(s), Requested: {days} day(s).");
+        }
+
         var leave = new LeaveRequest
         {
             EmployeeId = employeeId,
-            LeaveType = dto.LeaveType.Trim(),
+            LeaveType = requestedType,
             FromDate = dto.FromDate,
             ToDate = dto.ToDate,
             IsHalfDay = dto.IsHalfDay,
@@ -182,30 +202,38 @@ public class LeaveService : ILeaveService
 
         // Deduct from the balance for the year the leave starts in.
         var year = leave.FromDate.Year;
+        var requestedType = leave.LeaveType;
 
         var balance = await _context.LeaveBalances.FirstOrDefaultAsync(b =>
-            b.EmployeeId == leave.EmployeeId &&
-            b.Year == year &&
-            b.LeaveType == leave.LeaveType);
+           b.EmployeeId == leave.EmployeeId &&
+           b.Year == year &&
+           b.LeaveType == requestedType);
 
-        if (balance == null)
-        {
-            balance = new LeaveBalance
-            {
-                EmployeeId = leave.EmployeeId,
-                LeaveType = leave.LeaveType,
-                Year = year,
-                TotalAllowed = 12m,
-                Used = 0m
-            };
-            _context.LeaveBalances.Add(balance);
-        }
+        // An absence may have been processed before the request was approved.
+        // Replace that automatic charge with the approved-leave charge, rather than
+        // charging the same date twice.
+        var automaticAbsences = await _context.DailyAttendances
+            .Where(a => a.EmployeeId == leave.EmployeeId &&
+                        a.Date >= leave.FromDate &&
+                        a.Date <= leave.ToDate &&
+                        a.DeductedDays.HasValue)
+            .ToListAsync();
 
-        if (balance.TotalAllowed - balance.Used < days)
+        var paidAbsenceDays = automaticAbsences
+            .Where(a => a.DeductedLeaveType == "Paid Leave")
+            .Sum(a => a.DeductedDays!.Value);
+
+        if (balance == null || balance.TotalAllowed - balance.Used + paidAbsenceDays < days)
             throw new InvalidOperationException(
                 "Insufficient leave balance.");
 
-        balance.Used += days;
+        balance.Used = balance.Used - paidAbsenceDays + days;
+        foreach (var attendance in automaticAbsences)
+        {
+            attendance.DeductedLeaveType = null;
+            attendance.DeductedDays = null;
+        }
+
         leave.Status = LeaveStatus.Approved;
         if (!string.IsNullOrWhiteSpace(remark))
         {

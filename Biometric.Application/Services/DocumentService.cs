@@ -170,30 +170,49 @@ namespace BiometricSystem.Biometric.Application.Services
 
             return true;
         }
-        // 4. Return only pending documents for this employee
+        // 4. Return document status for this employee
         public async Task<List<EmployeeDocResponseDto>>
             GetMyRequiredDocumentsAsync(int employeeId)
         {
-            return await _context.EmployeeDocuments
+            var activeTypes = await _context.DocumentTypes
                 .AsNoTracking()
-                .Where(r =>
-                    r.EmployeeId == employeeId &&
-                    !r.IsUploaded &&
-                    r.DocumentType.IsActive)
-                .OrderBy(r => r.DocumentType.Name)
-                .Select(r => new EmployeeDocResponseDto
-                {
-                    RequirementId = r.Id,
-                    DocumentName = r.DocumentType.Name,
-                    Description = r.DocumentType.Description
-                })
+                .Where(t => t.IsActive)
+                .OrderBy(t => t.Name)
                 .ToListAsync();
+
+            var employeeDocs = await _context.EmployeeDocuments
+                .AsNoTracking()
+                .Where(r => r.EmployeeId == employeeId)
+                .ToListAsync();
+
+            var docsByTypeId = employeeDocs
+                .GroupBy(r => r.DocumentTypeId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var result = new List<EmployeeDocResponseDto>();
+
+            foreach (var type in activeTypes)
+            {
+                docsByTypeId.TryGetValue(type.Id, out var empDoc);
+
+                result.Add(new EmployeeDocResponseDto
+                {
+                    RequirementId = empDoc?.Id ?? 0,
+                    DocumentTypeId = type.Id,
+                    DocumentName = type.Name,
+                    Description = type.Description,
+                    IsUploaded = empDoc?.IsUploaded ?? false,
+                    FileName = empDoc?.FileName
+                });
+            }
+
+            return result;
         }
         // 5. Upload a document for the authenticated employee
         public async Task<bool> UploadDocumentAsync(
-            int employeeId,
-            int requirementId,
-            IFormFile file)
+    int employeeId,
+    int requirementId,
+    IFormFile file)
         {
             if (file == null || file.Length == 0)
                 throw new ArgumentException(
@@ -269,6 +288,193 @@ namespace BiometricSystem.Biometric.Application.Services
             return true;
         }
 
+
+        public async Task<bool> UploadProfileDocumentsAsync(
+            int employeeId,
+            List<IFormFile> files,
+            List<int> documentTypeIds)
+        {
+            if (files == null || files.Count == 0)
+                throw new ArgumentException("Please select documents.");
+
+            if (documentTypeIds == null ||
+                files.Count != documentTypeIds.Count)
+                throw new ArgumentException(
+                    "Each file must have a document type.");
+
+            if (documentTypeIds.Any(id => id <= 0))
+                throw new ArgumentException("Invalid document type.");
+
+            if (documentTypeIds.Distinct().Count() != documentTypeIds.Count)
+                throw new ArgumentException(
+                    "Duplicate document types are not allowed in one upload.");
+
+            var employeeExists = await _context.Employees
+                .AnyAsync(e => e.Id == employeeId && e.IsActive);
+
+            if (!employeeExists)
+                throw new ArgumentException("Employee not found or inactive.");
+
+            var validTypeIds = await _context.DocumentTypes
+                .Where(d => d.IsActive &&
+                            documentTypeIds.Contains(d.Id))
+                .Select(d => d.Id)
+                .ToListAsync();
+
+            if (validTypeIds.Count != documentTypeIds.Count)
+                throw new ArgumentException(
+                    "One or more document types are invalid.");
+
+            // Validate every file before saving anything.
+            var extensions = new List<string>();
+
+            for (int i = 0; i < files.Count; i++)
+            {
+                var file = files[i];
+
+                if (file == null || file.Length == 0)
+                    throw new ArgumentException(
+                        $"File {i + 1} is empty.");
+
+                if (file.Length > MaxFileSize)
+                    throw new ArgumentException(
+                        $"File {i + 1} exceeds the 5 MB limit.");
+
+                var extension = Path.GetExtension(file.FileName);
+
+                if (string.IsNullOrWhiteSpace(extension) ||
+                    !AllowedExtensions.Contains(extension))
+                    throw new ArgumentException(
+                        $"Invalid file format for {file.FileName}.");
+
+                extensions.Add(extension.ToLowerInvariant());
+            }
+
+            var existingDocuments = await _context.EmployeeDocuments
+                .Where(d =>
+                    d.EmployeeId == employeeId &&
+                    documentTypeIds.Contains(d.DocumentTypeId))
+                .ToListAsync();
+
+            var newFilePaths = new List<string>();
+
+            var uploadPlans = new List<(
+                EmployeeDocument Record,
+                bool IsNew,
+                string StoredName,
+                string OriginalName,
+                string ContentType,
+                string? OldStoredName,
+                string FullPath)>();
+
+            try
+            {
+                Directory.CreateDirectory(_storagePath);
+
+                for (int i = 0; i < files.Count; i++)
+                {
+                    var file = files[i];
+                    var typeId = documentTypeIds[i];
+
+                    var existing = existingDocuments
+                        .FirstOrDefault(d => d.DocumentTypeId == typeId);
+
+                    var isNew = existing == null;
+
+                    var record = existing ?? new EmployeeDocument
+                    {
+                        EmployeeId = employeeId,
+                        DocumentTypeId = typeId,
+                        AssignedAtUtc = DateTime.UtcNow
+                    };
+
+                    var oldStoredName = existing?.StoredFileName;
+
+                    var storedName =
+                        $"{Guid.NewGuid():N}{extensions[i]}";
+
+                    var fullPath = Path.Combine(
+                        _storagePath, storedName);
+
+                    await using (var stream = new FileStream(
+                        fullPath,
+                        FileMode.CreateNew,
+                        FileAccess.Write,
+                        FileShare.None))
+                    {
+                        await file.CopyToAsync(stream);
+                    }
+
+                    newFilePaths.Add(fullPath);
+
+                    uploadPlans.Add((
+                        record,
+                        isNew,
+                        storedName,
+                        Path.GetFileName(file.FileName),
+                        GetSafeContentType(extensions[i]),
+                        oldStoredName,
+                        fullPath));
+                }
+
+                // Update existing records or add new records.
+                foreach (var plan in uploadPlans)
+                {
+                    plan.Record.FileName = plan.OriginalName;
+                    plan.Record.StoredFileName = plan.StoredName;
+                    plan.Record.ContentType = plan.ContentType;
+                    plan.Record.IsUploaded = true;
+
+                    if (plan.IsNew)
+                        _context.EmployeeDocuments.Add(plan.Record);
+                }
+
+                await _context.SaveChangesAsync();
+            }
+            catch
+            {
+                // Remove newly saved files if database saving fails.
+                foreach (var path in newFilePaths)
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+
+                throw;
+            }
+
+            // Delete old physical files only after database saving succeeds.
+            foreach (var plan in uploadPlans)
+            {
+                if (!string.IsNullOrWhiteSpace(plan.OldStoredName))
+                {
+                    var oldPath = Path.Combine(
+                        _storagePath,
+                        Path.GetFileName(plan.OldStoredName));
+
+                    if (File.Exists(oldPath))
+                    {
+                        try
+                        {
+                            File.Delete(oldPath);
+                        }
+                        catch (IOException)
+                        {
+                            // Database already points to the new file.
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                            // Old file cleanup can be retried separately.
+                        }
+                    }
+                }
+            }
+
+            return true;
+        }
+
+
+
         // 6. Admin views all employees' document requirements
         public async Task<List<AdminDocumentResponseDto>>
             GetAllEmployeeDocumentsAsync()
@@ -283,11 +489,12 @@ namespace BiometricSystem.Biometric.Application.Services
                     EmployeeId = r.EmployeeId,
                     EmployeeCode = r.Employee.EmployeeCode,
                     EmployeeName = r.Employee.FullName,
+                    DocumentTypeId = r.DocumentTypeId,
                     DocumentName = r.DocumentType.Name,
                     IsUploaded = r.IsUploaded,
                     FileName = r.FileName,
                     AssignedAtUtc = r.AssignedAtUtc,
-                   
+                    UploadedAtUtc = r.IsUploaded ? r.AssignedAtUtc : null
                 })
                 .ToListAsync();
         }

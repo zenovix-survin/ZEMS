@@ -18,12 +18,18 @@ namespace BiometricSystem.Biometric.Api.Controllers
         private readonly AppDbContext _db;
         private readonly IHostEnvironment _env;
         private readonly IAttendanceProcessor _attendanceProcessor;
+        private readonly IDocumentService _documentService;
 
-        public MyAttendanceController(AppDbContext db, IHostEnvironment env, IAttendanceProcessor attendanceProcessor)
+        public MyAttendanceController(
+            AppDbContext db,
+            IHostEnvironment env,
+            IAttendanceProcessor attendanceProcessor,
+            IDocumentService documentService)
         {
             _db = db;
             _env = env;
             _attendanceProcessor = attendanceProcessor;
+            _documentService = documentService;
         }
 
         private int? GetCurrentEmployeeId(int? testEmployeeId = null)
@@ -103,6 +109,8 @@ namespace BiometricSystem.Biometric.Api.Controllers
                     a.IsLate,
                     a.LateMinutes,
                     a.IsEarlyExit,
+                    a.DeductedLeaveType,
+                    a.DeductedDays,
                     CorrectionRequest = corrReq == null ? null : new
                     {
                         corrReq.Id,
@@ -147,14 +155,19 @@ namespace BiometricSystem.Biometric.Api.Controllers
                 employee.Department,
                 employee.Designation,
                 employee.JoinDate,
+                employee.Address,
+                employee.EmergencyContactNumber,
+                employee.EmergencyContactName,
+                employee.BloodGroup,
                 Shift = employee.Shift?.Name
             });
         }
 
         // 3. Update employee's own profile
         [HttpPut("profile")]
+        [Consumes("application/json", "multipart/form-data")]
         public async Task<IActionResult> UpdateMyProfile(
-            [FromBody] UpdateMyProfileDto dto,
+            [FromForm] UpdateMyProfileDto dto,
             [FromQuery] int? testEmployeeId = null)
         {
             var empId = GetCurrentEmployeeId(testEmployeeId);
@@ -169,9 +182,48 @@ namespace BiometricSystem.Biometric.Api.Controllers
             var employee = await _db.Employees.FindAsync(empId.Value);
             if (employee == null) return NotFound(new { message = "Employee profile not found." });
 
+            if (!string.IsNullOrWhiteSpace(dto.FullName))
+            {
+                employee.FullName = dto.FullName.Trim();
+            }
+
             // Allow employees to update safe contact fields only
             employee.PhoneNumber = dto.PhoneNumber?.Trim();
             employee.Email = dto.Email?.Trim();
+
+            if (!string.IsNullOrWhiteSpace(dto.Address))
+                employee.Address = dto.Address.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.EmergencyContactNumber))
+                employee.EmergencyContactNumber = dto.EmergencyContactNumber.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.EmergencyContactName))
+                employee.EmergencyContactName = dto.EmergencyContactName.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.BloodGroup))
+                employee.BloodGroup = dto.BloodGroup.Trim();
+
+            // Handle document uploads if files are attached
+            if (dto.Documents != null && dto.Documents.Count > 0)
+            {
+                if (dto.DocumentTypeIds == null || dto.DocumentTypeIds.Count != dto.Documents.Count)
+                {
+                    return BadRequest(new { message = "Each uploaded document must have a corresponding document type ID." });
+                }
+
+                try
+                {
+                    await _documentService.UploadProfileDocumentsAsync(
+                        empId.Value,
+                        dto.Documents,
+                        dto.DocumentTypeIds);
+                }
+                catch (ArgumentException ex)
+                {
+                    return BadRequest(new { message = ex.Message });
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Conflict(new { message = ex.Message });
+                }
+            }
 
             await _db.SaveChangesAsync();
             return NoContent();

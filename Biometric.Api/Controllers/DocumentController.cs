@@ -20,7 +20,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
         }
 
         [HttpGet("types")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Roles = "Admin,Employee")]
         public async Task<IActionResult> GetDocumentTypes()
         {
             return Ok(await _service.GetDocumentTypesAsync());
@@ -83,25 +83,27 @@ namespace BiometricSystem.Biometric.Api.Controllers
             return Ok(documents);
         }
 
-        [HttpPost("{requirementId:int}/upload")]
+        [HttpPost("{employeeId:int}/upload")]
         [Authorize(Roles = "Employee")]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> Upload(
-           int requirementId,
-           IFormFile file)
+    int employeeId,
+    IFormFile file)
         {
-            var employeeIdValue = User.FindFirstValue("employee_id");
+            var tokenEmployeeId = User.FindFirstValue("employee_id");
 
-            if (!int.TryParse(employeeIdValue, out var employeeId) ||
-                employeeId <= 0)
+            if (!int.TryParse(tokenEmployeeId, out var authenticatedEmployeeId) ||
+                authenticatedEmployeeId != employeeId)
             {
                 return Forbid();
             }
 
             try
             {
-                var uploaded = await _service.UploadDocumentAsync(
-                    employeeId, requirementId, file);
+                var uploaded = await _service.UploadProfileDocumentsAsync(
+                    employeeId,
+                    new List<IFormFile> { file },
+                    new List<int> { /* document type ID */ });
 
                 return uploaded
                     ? Ok(new { message = "Document uploaded successfully." })
@@ -134,6 +136,42 @@ namespace BiometricSystem.Biometric.Api.Controllers
                 document.Value.Content,
                 document.Value.ContentType,
                 document.Value.FileName);
+        }
+
+        [HttpPost("profile-upload")]
+        [Authorize(Roles = "Employee")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UploadProfileDocuments(
+    [FromForm] List<IFormFile> files,
+    [FromForm] List<int> documentTypeIds)
+        {
+            var employeeIdValue = User.FindFirstValue("employee_id");
+
+            if (!int.TryParse(employeeIdValue, out var employeeId) ||
+                employeeId <= 0)
+            {
+                return Forbid();
+            }
+
+            try
+            {
+                var uploaded = await _service.UploadProfileDocumentsAsync(
+                    employeeId,
+                    files,
+                    documentTypeIds);
+
+                return uploaded
+                    ? Ok(new { message = "Documents uploaded successfully." })
+                    : BadRequest(new { message = "Document upload failed." });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
     }
 }

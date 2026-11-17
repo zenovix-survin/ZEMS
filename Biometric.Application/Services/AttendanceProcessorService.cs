@@ -50,20 +50,17 @@ public class AttendanceProcessorService : IAttendanceProcessor
         var attendance = await _dbContext.DailyAttendances
             .FirstOrDefaultAsync(a =>
                 a.EmployeeId == employeeId &&
-                a.Date == date);
-
-        var wasAlreadyOnLeave =
-            attendance?.Status == AttendanceStatus.OnLeave;
-
-        var isNewRecord = attendance == null;
-        if (isNewRecord)
-        {
-            attendance = new DailyAttendance
+                a.Date == date)
+            ?? new DailyAttendance
             {
                 EmployeeId = employeeId,
                 Date = date
             };
-        }
+
+        //var wasAlreadyOnLeave =
+        //    attendance?.Status == AttendanceStatus.OnLeave;
+
+        var isNewRecord = attendance.Id == 0;
 
         // 4. Handle a day with no punches.
         if (punches.Count == 0)
@@ -81,6 +78,7 @@ public class AttendanceProcessorService : IAttendanceProcessor
 
             if (weeklyOffDays.Any(d => d.Equals(dayName, StringComparison.OrdinalIgnoreCase)))
             {
+                await ReverseAutomaticAbsenceDeductionAsync(attendance);
                 attendance.FirstIn = null;
                 attendance.LastOut = null;
                 attendance.WorkedMinutes = 0;
@@ -103,6 +101,7 @@ public class AttendanceProcessorService : IAttendanceProcessor
             var isHoliday = await _dbContext.Holidays.AnyAsync(h => h.Date == date);
             if (isHoliday)
             {
+                await ReverseAutomaticAbsenceDeductionAsync(attendance);
                 attendance.FirstIn = null;
                 attendance.LastOut = null;
                 attendance.WorkedMinutes = 0;
@@ -146,32 +145,21 @@ public class AttendanceProcessorService : IAttendanceProcessor
             attendance.IsEarlyExit = false;
             attendance.Status = AttendanceStatus.OnLeave;
 
-            // Auto-deduct from leave balance for system-generated leave
-            var year = date.Year;
-            const string autoLeaveType = "Auto-Leave";
+            var hasApprovedLeave = await _dbContext.LeaveRequests.AnyAsync(l =>
+                l.EmployeeId == employeeId &&
+                l.Status == LeaveStatus.Approved &&
+                l.FromDate <= date &&
+                l.ToDate >= date);
 
-            var balance = await _dbContext.LeaveBalances.FirstOrDefaultAsync(b =>
-                b.EmployeeId == employeeId &&
-                b.Year == year &&
-                b.LeaveType == autoLeaveType);
-
-            if (balance == null)
+            if (hasApprovedLeave)
             {
-                balance = new LeaveBalance
-                {
-                    EmployeeId = employeeId,
-                    LeaveType = autoLeaveType,
-                    Year = year,
-                    TotalAllowed = 999m,
-                    Used = 0m
-                };
-
-                _dbContext.LeaveBalances.Add(balance);
+                // Approved leave was charged when it was approved, so it must never be
+                // charged again as an unapproved absence.
+                await ReverseAutomaticAbsenceDeductionAsync(attendance);
             }
-
-            if (!wasAlreadyOnLeave)
+            else
             {
-                balance.Used += 1m;
+                await ApplyAutomaticAbsenceDeductionAsync(attendance, date);
             }
 
             if (isNewRecord)
@@ -300,6 +288,7 @@ public class AttendanceProcessorService : IAttendanceProcessor
         }
 
         // 9. Save calculated result
+        await ReverseAutomaticAbsenceDeductionAsync(attendance);
         attendance.FirstIn = firstIn;
         attendance.LastOut = lastOut;
         attendance.WorkedMinutes = workedMinutes;
@@ -315,6 +304,68 @@ public class AttendanceProcessorService : IAttendanceProcessor
         }
 
         await _dbContext.SaveChangesAsync();
+    }
+
+    private async Task ApplyAutomaticAbsenceDeductionAsync(
+        DailyAttendance attendance, DateOnly date)
+    {
+        // Processing may run repeatedly; a recorded automatic deduction is final for
+        // this attendance date unless punches or approved leave later change it.
+        if (attendance.DeductedDays.HasValue)
+            return;
+
+        var monthStart = new DateOnly(date.Year, date.Month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+
+        // One unapproved absence day per calendar month is charged to Paid Leave.
+        // Every later unapproved absence (including consecutive days) is LWP.
+        var paidAbsenceAlreadyUsed = await _dbContext.DailyAttendances.AnyAsync(a =>
+            a.EmployeeId == attendance.EmployeeId &&
+            a.Date >= monthStart &&
+            a.Date <= monthEnd &&
+            a.Id != attendance.Id &&
+            a.DeductedLeaveType == "Paid Leave" &&
+            a.DeductedDays > 0);
+
+        if (paidAbsenceAlreadyUsed)
+        {
+            attendance.DeductedLeaveType = "LWP";
+            attendance.DeductedDays = 1m;
+            return;
+        }
+
+        var balance = await _dbContext.LeaveBalances.FirstOrDefaultAsync(b =>
+            b.EmployeeId == attendance.EmployeeId &&
+            b.Year == date.Year &&
+            b.LeaveType == "Paid Leave");
+
+        if (balance == null || balance.TotalAllowed - balance.Used < 1m)
+        {
+            attendance.DeductedLeaveType = "LWP";
+            attendance.DeductedDays = 1m;
+            return;
+        }
+
+        balance.Used += 1m;
+        attendance.DeductedLeaveType = "Paid Leave";
+        attendance.DeductedDays = 1m;
+    }
+
+    private async Task ReverseAutomaticAbsenceDeductionAsync(DailyAttendance attendance)
+    {
+        if (attendance.DeductedLeaveType == "Paid Leave" && attendance.DeductedDays > 0)
+        {
+            var balance = await _dbContext.LeaveBalances.FirstOrDefaultAsync(b =>
+                b.EmployeeId == attendance.EmployeeId &&
+                b.Year == attendance.Date.Year &&
+                b.LeaveType == "Paid Leave");
+
+            if (balance != null)
+                balance.Used = Math.Max(0m, balance.Used - attendance.DeductedDays.Value);
+        }
+
+        attendance.DeductedLeaveType = null;
+        attendance.DeductedDays = null;
     }
 
     public async Task ProcessDateRangeAsync(int employeeId, DateOnly from, DateOnly to)
@@ -466,7 +517,9 @@ public class AttendanceProcessorService : IAttendanceProcessor
                 IsLate = x.attendance.IsLate,
                 LateMinutes = x.attendance.LateMinutes,
                 IsEarlyExit = x.attendance.IsEarlyExit,
-                Remarks = x.attendance.Remarks
+                Remarks = x.attendance.Remarks,
+                DeductedLeaveType = x.attendance.DeductedLeaveType,
+                DeductedDays = x.attendance.DeductedDays
             })
             .ToListAsync();
 

@@ -17,9 +17,14 @@ namespace BiometricSystem.Biometric.Application.Interfaces
             GetMyRequiredDocumentsAsync(int employeeId);
 
         Task<bool> UploadDocumentAsync(
-            int employeeId,
-            int requirementId,
-            IFormFile file);
+       int employeeId,
+       int requirementId,
+       IFormFile file);
+
+        Task<bool> UploadProfileDocumentsAsync(
+         int employeeId,
+         List<IFormFile> files,
+         List<int> documentTypeIds);
 
         Task<List<AdminDocumentResponseDto>>
             GetAllEmployeeDocumentsAsync();

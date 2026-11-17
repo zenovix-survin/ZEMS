@@ -139,6 +139,12 @@ namespace BiometricSystem.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<decimal?>("DeductedDays")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("DeductedLeaveType")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("EarlyExitMinutes")
                         .HasColumnType("int");
 
@@ -238,6 +244,12 @@ namespace BiometricSystem.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Address")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("BloodGroup")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateOnly?>("DateOfBirth")
                         .HasColumnType("date");
 
@@ -248,6 +260,12 @@ namespace BiometricSystem.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Email")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EmergencyContactName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EmergencyContactNumber")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("EmployeeCode")
@@ -468,6 +486,41 @@ namespace BiometricSystem.Migrations
                         .IsUnique();
 
                     b.ToTable("Holidays");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.LeaveAccrual", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreditedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("CreditedDays")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("LeaveType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId", "Year", "Month", "LeaveType")
+                        .IsUnique();
+
+                    b.ToTable("leaveAccruals");
                 });
 
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.LeaveBalance", b =>

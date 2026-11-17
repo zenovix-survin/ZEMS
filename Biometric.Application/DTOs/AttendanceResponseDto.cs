@@ -19,5 +19,7 @@ namespace BiometricSystem.Biometric.Application.DTOs
         public int LateMinutes { get; set; }
         public bool IsEarlyExit { get; set; }
         public string? Remarks { get; set; }
+        public string? DeductedLeaveType { get; set; }
+        public decimal? DeductedDays { get; set; }
     }
 }
