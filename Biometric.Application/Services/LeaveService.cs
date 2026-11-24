@@ -58,11 +58,19 @@ public class LeaveService : ILeaveService
         // Check available leave balance (Casual Leave / Paid Leave)
         var year = dto.FromDate.Year;
         var requestedType = dto.LeaveType.Trim();
+        // Automatically create missing monthly Paid Leave credits
+        // before checking the requested leave balance.
+        var now = DateTime.UtcNow;
+
+        if (year == now.Year)
+        {
+            await CreditMonthlyLeaveAsync(year, now.Month);
+        }
 
         var balance = await _context.LeaveBalances.FirstOrDefaultAsync(b =>
     b.EmployeeId == employeeId &&
     b.Year == year &&
-    b.LeaveType == requestedType);
+    b.LeaveType.ToLower() == requestedType.ToLower());
 
         var availableBalance = balance != null ? (balance.TotalAllowed - balance.Used) : 0m;
         if (availableBalance <= 0m)
@@ -112,7 +120,16 @@ public class LeaveService : ILeaveService
     public async Task<List<LeaveBalanceResDto>> GetMyLeaveBalanceAsync(
         int employeeId, int? year = null)
     {
-        var selectedYear = year ?? DateTime.UtcNow.Year;
+        var now = DateTime.UtcNow;
+        var selectedYear = year ?? now.Year;
+
+        // Automatically catch up missing monthly credits for the current year.
+        if (selectedYear == now.Year)
+        {
+            await CreditMonthlyLeaveAsync(selectedYear, now.Month);
+        }
+
+        //var selectedYear = year ?? DateTime.UtcNow.Year;
 
         return await _context.LeaveBalances
             .Where(b => b.EmployeeId == employeeId && b.Year == selectedYear)
@@ -283,47 +300,74 @@ public class LeaveService : ILeaveService
 
     public async Task CreditMonthlyLeaveAsync(int year, int month)
     {
-        var activeEmployees = await _context.Employees
-            .Where(e => e.IsActive)
-            .Select(e => e.Id)
+        if (month < 1 || month > 12)
+            throw new ArgumentOutOfRangeException(nameof(month));
+
+        var targetMonthEnd = new DateOnly(year, month, 1)
+            .AddMonths(1)
+            .AddDays(-1);
+
+        var employees = await _context.Employees
+            .Where(e => e.IsActive && e.JoinDate <= targetMonthEnd)
             .ToListAsync();
 
-        foreach (var empId in activeEmployees)
+        foreach (var employee in employees)
         {
-            var alreadyCredited = await _context.leaveAccruals
-                .AnyAsync(l => l.EmployeeId == empId && l.Year == year && l.Month == month && l.LeaveType == "Paid Leave");
+            // Start from January of the requested year,
+            // or the employee's joining month if they joined during this year.
+            var startMonth = employee.JoinDate.Year == year
+                ? employee.JoinDate.Month
+                : 1;
 
-            if (alreadyCredited) continue;
+            if (employee.JoinDate.Year > year)
+                continue;
 
-            var balance = await _context.LeaveBalances
-                .FirstOrDefaultAsync(b => b.EmployeeId == empId && b.Year == year && b.LeaveType == "Paid Leave");
-
-            if (balance == null)
+            for (int currentMonth = startMonth;
+                 currentMonth <= month;
+                 currentMonth++)
             {
-                balance = new LeaveBalance
+                var alreadyCredited = await _context.leaveAccruals
+                    .AnyAsync(a =>
+                        a.EmployeeId == employee.Id &&
+                        a.Year == year &&
+                        a.Month == currentMonth &&
+                        a.LeaveType == "Paid Leave");
+
+                if (alreadyCredited)
+                    continue;
+
+                var balance = await _context.LeaveBalances
+                    .FirstOrDefaultAsync(b =>
+                        b.EmployeeId == employee.Id &&
+                        b.Year == year &&
+                        b.LeaveType == "Paid Leave");
+
+                if (balance == null)
                 {
-                    EmployeeId = empId,
-                    LeaveType = "Paid Leave",
-                    Year = year,
-                    TotalAllowed = 1.5m,
-                    Used = 0m
-                };
-                _context.LeaveBalances.Add(balance);
-            }
-            else
-            {
-                balance.TotalAllowed += 1.5m;
-            }
+                    balance = new LeaveBalance
+                    {
+                        EmployeeId = employee.Id,
+                        Year = year,
+                        LeaveType = "Paid Leave",
+                        TotalAllowed = 0m,
+                        Used = 0m
+                    };
 
-            _context.leaveAccruals.Add(new LeaveAccrual
-            {
-                EmployeeId = empId,
-                Year = year,
-                Month = month,
-                LeaveType = "Paid Leave",
-                CreditedDays = 1.5m,
-                CreditedAtUtc = DateTime.UtcNow
-            });
+                    _context.LeaveBalances.Add(balance);
+                }
+
+                balance.TotalAllowed += 1.5m;
+
+                _context.leaveAccruals.Add(new LeaveAccrual
+                {
+                    EmployeeId = employee.Id,
+                    Year = year,
+                    Month = currentMonth,
+                    LeaveType = "Paid Leave",
+                    CreditedDays = 1.5m,
+                    CreditedAtUtc = DateTime.UtcNow
+                });
+            }
         }
 
         await _context.SaveChangesAsync();

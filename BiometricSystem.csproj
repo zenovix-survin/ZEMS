@@ -29,5 +29,10 @@
     <Folder Include="Biometric.Worker\" />
     <Folder Include="Biometric.Test\" />
   </ItemGroup>
-
+	<ItemGroup>
+		<Compile Remove="Biometric.AgentService\**" />
+		<Content Remove="Biometric.AgentService\**" />
+		<EmbeddedResource Remove="Biometric.AgentService\**" />
+		<None Remove="Biometric.AgentService\**" />
+	</ItemGroup>
 </Project>

@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="Biometric.AgentService/Biometric.AgentService.csproj" />
   <Project Path="BiometricSystem.csproj" />
 </Solution>
