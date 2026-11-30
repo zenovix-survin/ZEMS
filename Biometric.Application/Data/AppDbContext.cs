@@ -30,6 +30,13 @@ public class AppDbContext : DbContext
     public DbSet<CelebrationPostEmployee> CelebrationPostEmployees { get; set; } = null!;
     public DbSet<Feedback> EmployeeFeedbacks { get; set; }
     public DbSet<LeaveAccrual> leaveAccruals { get; set; }
+    public DbSet<ComputerDevice> ComputerDevices { get; set; }
+    public DbSet<EmployeeComputerMapping> EmployeeComputerMappings { get; set; }
+    public DbSet<EmployeeScreenshot> EmployeeScreenshots { get; set; }
+    public DbSet<EmployeeActivityLog> EmployeeActivityLogs { get; set; }
+    public DbSet<ProductivityRule> ProductivityRules { get; set; }
+    public DbSet<PendingComputerEnrollment> PendingComputerEnrollments { get; set; }
+    public DbSet<MonitoringConfig> MonitoringConfigs { get; set; }
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -182,5 +189,202 @@ public class AppDbContext : DbContext
         x.LeaveType
      })
      .IsUnique();
+
+
+
+        // Employee Computer Monitoring Configuration
+
+        modelBuilder.Entity<ComputerDevice>(entity =>
+        {
+            entity.Property(c => c.MachineName)
+                .HasMaxLength(255)
+                .IsRequired();
+
+            entity.Property(c => c.MacAddress)
+                .HasMaxLength(17)
+                .IsRequired();
+
+            entity.Property(c => c.OperatingSystem)
+                .HasMaxLength(256);
+
+            entity.HasIndex(c => c.MachineName);
+
+            entity.HasIndex(c => c.MacAddress);
+
+            entity.Property(c => c.EnrollmentTokenHash)
+       .HasMaxLength(500);
+
+            entity.Property(c => c.DeviceAccessTokenHash)
+                .HasMaxLength(500);
+
+            entity.Property(c => c.ClientAgentVersion)
+                .HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<EmployeeComputerMapping>(entity =>
+        {
+            entity.Property(m => m.WindowsUserName)
+                .HasMaxLength(256)
+                .IsRequired();
+
+            entity.HasOne(m => m.Employee)
+                .WithMany(e => e.ComputerMappings)
+                .HasForeignKey(m => m.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(m => m.ComputerDevice)
+                .WithMany(c => c.EmployeeMappings)
+                .HasForeignKey(m => m.ComputerDeviceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // A computer can have only one active employee assignment.
+            // Historical assignments remain available.
+            entity.HasIndex(m => m.ComputerDeviceId)
+                .IsUnique()
+                .HasFilter("[IsActive] = 1");
+
+            entity.HasIndex(m => m.EmployeeId);
+        });
+
+        modelBuilder.Entity<EmployeeScreenshot>(entity =>
+        {
+            entity.Property(s => s.StorageKey)
+                .HasMaxLength(500)
+                .IsRequired();
+
+            entity.Property(s => s.ContentType)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.HasOne(s => s.Employee)
+                .WithMany()
+                .HasForeignKey(s => s.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(s => s.ComputerDevice)
+                .WithMany()
+                .HasForeignKey(s => s.ComputerDeviceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(s => new { s.EmployeeId, s.CapturedAtUtc });
+
+            entity.HasIndex(s => new { s.ComputerDeviceId, s.CapturedAtUtc });
+        });
+
+        // Employee Activity Log Configuration
+
+        modelBuilder.Entity<EmployeeActivityLog>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.ClientEventId)
+                .IsRequired();
+
+            entity.Property(x => x.ActivityType)
+                .HasMaxLength(50)
+                .IsRequired();
+
+            entity.Property(x => x.ApplicationName)
+                .HasMaxLength(255);
+
+            entity.Property(x => x.WindowTitle)
+                .HasMaxLength(1000);
+
+            entity.Property(x => x.WebsiteUrl)
+                .HasMaxLength(2048);
+
+            entity.Property(x => x.ProductivityCategory)
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.HasOne(x => x.Employee)
+                .WithMany()
+                .HasForeignKey(x => x.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(x => x.ComputerDevice)
+                .WithMany()
+                .HasForeignKey(x => x.ComputerDeviceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(x => new
+            {
+                x.ComputerDeviceId,
+                x.ClientEventId
+            })
+            .IsUnique();
+
+            entity.HasIndex(x => new
+            {
+                x.EmployeeId,
+                x.StartedAtUtc
+            });
+
+            entity.HasIndex(x => new
+            {
+                x.ComputerDeviceId,
+                x.StartedAtUtc
+            });
+        });
+
+
+        // Productivity Rule Configuration
+
+        modelBuilder.Entity<ProductivityRule>(entity =>
+        {
+            entity.Property(r => r.RuleType)
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.Property(r => r.MatchValue)
+                .HasMaxLength(500)
+                .IsRequired();
+
+            entity.Property(r => r.Classification)
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.HasIndex(r => new
+            {
+                r.RuleType,
+                r.MatchValue
+            });
+        });
+
+        //
+        modelBuilder.Entity<PendingComputerEnrollment>(entity =>
+        {
+            entity.Property(x => x.WindowsUserName)
+                .HasMaxLength(256)
+                .IsRequired();
+
+            entity.Property(x => x.EnrollmentTokenHash)
+                .HasMaxLength(500)
+                .IsRequired();
+
+            entity.HasOne(x => x.Employee)
+                .WithMany()
+                .HasForeignKey(x => x.EmployeeId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(x => x.EmployeeId);
+
+            entity.HasIndex(x => x.ExpiresAtUtc);
+        });
+
+        // MonitoringConfig — per-device or global default (ComputerDeviceId == null)
+        modelBuilder.Entity<MonitoringConfig>(entity =>
+        {
+            entity.HasOne(c => c.ComputerDevice)
+                .WithMany()
+                .HasForeignKey(c => c.ComputerDeviceId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired(false);
+
+            // Only one config row per device (or one global row where DeviceId is null).
+            entity.HasIndex(c => c.ComputerDeviceId)
+                .IsUnique()
+                .HasFilter(null);
+        });
     }
 }

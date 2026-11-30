@@ -18,5 +18,8 @@ namespace BiometricSystem.Biometric.Domain.Entities
         public string? EmergencyContactNumber { get; set; }
         public string? EmergencyContactName { get; set; }
         public string? BloodGroup { get; set; }
+
+        public ICollection<EmployeeComputerMapping> ComputerMappings { get; set; }
+    = new List<EmployeeComputerMapping>();
     }
 }

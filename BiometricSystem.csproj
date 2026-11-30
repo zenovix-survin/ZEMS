@@ -34,5 +34,9 @@
 		<Content Remove="Biometric.AgentService\**" />
 		<EmbeddedResource Remove="Biometric.AgentService\**" />
 		<None Remove="Biometric.AgentService\**" />
+		<Compile Remove="Biometric.ClientAgent\**" />
+		<Content Remove="Biometric.ClientAgent\**" />
+		<EmbeddedResource Remove="Biometric.ClientAgent\**" />
+		<None Remove="Biometric.ClientAgent\**" />
 	</ItemGroup>
 </Project>

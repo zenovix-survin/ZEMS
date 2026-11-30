@@ -75,6 +75,7 @@ builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<ITypingService, TypingService>();
 builder.Services.AddScoped<ICelebrationService, CelebrationService>();
 builder.Services.AddScoped<IFeedbackService, FeedbackService>();
+builder.Services.AddScoped<IMonitoringService, MonitoringService>();
 
 // Background Worker to automatically process daily attendance after shifts end
 builder.Services.AddHostedService<BiometricSystem.Biometric.Worker.DailyAttendanceWorker>();
