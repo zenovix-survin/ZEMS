@@ -125,6 +125,68 @@ namespace BiometricSystem.Migrations
                     b.ToTable("CelebrationPostEmployees");
                 });
 
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ClientAgentVersion")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("DeviceAccessTokenExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DeviceAccessTokenHash")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("EnrollmentTokenExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EnrollmentTokenHash")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LastClientHeartbeatUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastHeartbeatUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MacAddress")
+                        .IsRequired()
+                        .HasMaxLength(17)
+                        .HasColumnType("nvarchar(17)");
+
+                    b.Property<string>("MachineName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("OperatingSystem")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime>("RegisteredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MacAddress");
+
+                    b.HasIndex("MachineName");
+
+                    b.ToTable("ComputerDevices");
+                });
+
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.DailyAttendance", b =>
                 {
                     b.Property<int>("Id")
@@ -300,6 +362,105 @@ namespace BiometricSystem.Migrations
                     b.ToTable("Employees");
                 });
 
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeActivityLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ActivityType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ApplicationName")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<Guid>("ClientEventId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ComputerDeviceId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DurationSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("EndedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ProductivityCategory")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("WebsiteUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("WindowTitle")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerDeviceId", "ClientEventId")
+                        .IsUnique();
+
+                    b.HasIndex("ComputerDeviceId", "StartedAtUtc");
+
+                    b.HasIndex("EmployeeId", "StartedAtUtc");
+
+                    b.ToTable("EmployeeActivityLogs");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeComputerMapping", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AssignedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ComputerDeviceId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("UnassignedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("WindowsUserName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerDeviceId")
+                        .IsUnique()
+                        .HasFilter("[IsActive] = 1");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.ToTable("EmployeeComputerMappings");
+                });
+
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeDeviceMap", b =>
                 {
                     b.Property<int>("Id")
@@ -362,6 +523,45 @@ namespace BiometricSystem.Migrations
                     b.HasIndex("EmployeeId");
 
                     b.ToTable("EmployeeDocuments");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeScreenshot", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CapturedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ComputerDeviceId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("FileSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerDeviceId", "CapturedAtUtc");
+
+                    b.HasIndex("EmployeeId", "CapturedAtUtc");
+
+                    b.ToTable("EmployeeScreenshots");
                 });
 
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeTypingProgress", b =>
@@ -599,6 +799,142 @@ namespace BiometricSystem.Migrations
                     b.HasIndex("EmployeeId", "FromDate", "ToDate");
 
                     b.ToTable("LeaveRequests");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.MonitoringConfig", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActivityPollIntervalSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActivityUploadBatchSize")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActivityUploadIntervalSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ComputerDeviceId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("IdleThresholdSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MinIntervalDurationSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ScreenshotIntervalSeconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ScreenshotJpegQuality")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("ShowStartupNotification")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("ShowTrayIcon")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComputerDeviceId")
+                        .IsUnique();
+
+                    b.ToTable("MonitoringConfigs");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.PendingComputerEnrollment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EnrollmentTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsUsed")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("WindowsUserName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.HasIndex("ExpiresAtUtc");
+
+                    b.ToTable("PendingComputerEnrollments");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.ProductivityRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("MatchValue")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RuleType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RuleType", "MatchValue");
+
+                    b.ToTable("ProductivityRules");
                 });
 
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.PunchRecords", b =>
@@ -883,6 +1219,44 @@ namespace BiometricSystem.Migrations
                     b.Navigation("Shift");
                 });
 
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeActivityLog", b =>
+                {
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", "ComputerDevice")
+                        .WithMany()
+                        .HasForeignKey("ComputerDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ComputerDevice");
+
+                    b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeComputerMapping", b =>
+                {
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", "ComputerDevice")
+                        .WithMany("EmployeeMappings")
+                        .HasForeignKey("ComputerDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.Employee", "Employee")
+                        .WithMany("ComputerMappings")
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ComputerDevice");
+
+                    b.Navigation("Employee");
+                });
+
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeDocument", b =>
                 {
                     b.HasOne("BiometricSystem.Biometric.Domain.Entities.DocumentType", "DocumentType")
@@ -898,6 +1272,25 @@ namespace BiometricSystem.Migrations
                         .IsRequired();
 
                     b.Navigation("DocumentType");
+
+                    b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.EmployeeScreenshot", b =>
+                {
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", "ComputerDevice")
+                        .WithMany()
+                        .HasForeignKey("ComputerDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ComputerDevice");
 
                     b.Navigation("Employee");
                 });
@@ -935,6 +1328,27 @@ namespace BiometricSystem.Migrations
                 });
 
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.LeaveRequest", b =>
+                {
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.Employee", "Employee")
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Employee");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.MonitoringConfig", b =>
+                {
+                    b.HasOne("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", "ComputerDevice")
+                        .WithMany()
+                        .HasForeignKey("ComputerDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("ComputerDevice");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.PendingComputerEnrollment", b =>
                 {
                     b.HasOne("BiometricSystem.Biometric.Domain.Entities.Employee", "Employee")
                         .WithMany()
@@ -1009,6 +1423,16 @@ namespace BiometricSystem.Migrations
             modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.CelebrationPost", b =>
                 {
                     b.Navigation("RecognizedEmployees");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.ComputerDevice", b =>
+                {
+                    b.Navigation("EmployeeMappings");
+                });
+
+            modelBuilder.Entity("BiometricSystem.Biometric.Domain.Entities.Employee", b =>
+                {
+                    b.Navigation("ComputerMappings");
                 });
 #pragma warning restore 612, 618
         }

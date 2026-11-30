@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>BiometricClientAgent</AssemblyName>
+    <!-- Run as a single-instance tray app; no console window -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- HTTP communication with API -->
+    <PackageReference Include="Microsoft.Extensions.Http" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="9.0.0" />
+    <!-- JSON serialisation -->
+    <PackageReference Include="System.Text.Json" Version="9.0.5" />
+    <!-- Windows Credential Manager for secure token storage -->
+    <PackageReference Include="CredentialManagement" Version="1.0.2" />
+  </ItemGroup>
+
+</Project>
