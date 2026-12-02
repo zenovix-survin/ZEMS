@@ -55,10 +55,14 @@ public sealed class DeviceRegistrationService
         var existingToken = _credentials.ReadDeviceAccessToken();
         if (!string.IsNullOrWhiteSpace(existingToken))
         {
-            _logger.LogInformation("DeviceRegistration: device already registered.");
+            // Recreate the non-secret ClientAgent configuration if necessary.
+            WriteSharedConfig();
+
+            _logger.LogInformation(
+                "DeviceRegistration: device already registered.");
+
             return true;
         }
-
         // Read one-time enrollment token placed by IT setup.
         var enrollmentToken = _credentials.ReadEnrollmentToken();
         if (string.IsNullOrWhiteSpace(enrollmentToken))
@@ -105,14 +109,14 @@ public sealed class DeviceRegistrationService
                 return false;
             }
 
-            // Persist the token securely.
+            // Keep the device token exclusively in AgentService.
             _credentials.SaveDeviceAccessToken(result.DeviceAccessToken);
             _credentials.SaveApiBaseUrl(_config.ApiBaseUrl);
 
-            // Write the shared config so ClientAgent picks it up.
-            WriteSharedConfig(result.DeviceAccessToken, result.WindowsUserName);
+            // Write only non-secret settings for ClientAgent.
+            WriteSharedConfig();
 
-            // Burn the one-time enrollment token.
+            // Clear the one-time enrollment token after successful registration.
             _credentials.ClearEnrollmentToken();
 
             _logger.LogInformation(
@@ -132,28 +136,33 @@ public sealed class DeviceRegistrationService
     // Shared config (read by ClientAgent)
     // ─────────────────────────────────────────────────────────────────────────
 
-    private void WriteSharedConfig(string token, string windowsUserName)
+    private void WriteSharedConfig()
     {
-        // Build a ClientAgentConfig with sensible defaults.
-        // Admin can push updated config via the monitoring API in the future.
         var config = new
         {
-            apiBaseUrl = _config.ApiBaseUrl,
-            deviceAccessToken = token,
-            screenshotIntervalSeconds = 300,   // 5 minutes default
+            pipeName = "ZemsAgentPipe",
+
+            screenshotIntervalSeconds = 300,
             screenshotJpegQuality = 60,
+
             activityPollIntervalSeconds = 3,
             minIntervalDurationSeconds = 5,
             idleThresholdSeconds = 60,
+
             activityUploadIntervalSeconds = 60,
             activityUploadBatchSize = 100,
+
             heartbeatIntervalSeconds = 60,
+
             showTrayIcon = true,
             showStartupNotification = true
         };
 
-        var dir = Path.GetDirectoryName(_config.SharedConfigPath)!;
-        Directory.CreateDirectory(dir);
+        var directory = Path.GetDirectoryName(_config.SharedConfigPath)
+            ?? throw new InvalidOperationException(
+                "Shared configuration directory is invalid.");
+
+        Directory.CreateDirectory(directory);
 
         var json = JsonSerializer.Serialize(config, new JsonSerializerOptions
         {
@@ -161,9 +170,17 @@ public sealed class DeviceRegistrationService
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         });
 
-        File.WriteAllText(_config.SharedConfigPath, json);
+        var tempPath = _config.SharedConfigPath + ".tmp";
+
+        File.WriteAllText(tempPath, json);
+
+        File.Move(
+            tempPath,
+            _config.SharedConfigPath,
+            overwrite: true);
+
         _logger.LogInformation(
-            "DeviceRegistration: shared config written to {Path}",
+            "Non-secret ClientAgent configuration written to {Path}",
             _config.SharedConfigPath);
     }
 

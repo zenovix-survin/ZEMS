@@ -6,12 +6,7 @@ namespace Biometric.ClientAgent.Models;
 /// </summary>
 public class ClientAgentConfig
 {
-    // ── API connection ──────────────────────────────────────────────────────
-    /// <summary>Base URL of the Biometric API, e.g. https://api.company.com</summary>
-    public string ApiBaseUrl { get; set; } = string.Empty;
-
-    /// <summary>Device access token issued during registration (stored encrypted by AgentService).</summary>
-    public string DeviceAccessToken { get; set; } = string.Empty;
+    public string PipeName { get; set; } = "ZemsAgentPipe";
 
     // ── Screenshot settings ─────────────────────────────────────────────────
     /// <summary>

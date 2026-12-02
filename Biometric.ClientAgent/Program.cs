@@ -19,8 +19,7 @@ internal static class Program
     static void Main()
     {
         // ── Single-instance guard ──────────────────────────────────────────
-        using var mutex = new System.Threading.Mutex(
-            true, "Global\\BiometricClientAgent", out bool isFirst);
+        using var mutex = new System.Threading.Mutex(true, "Local\\BiometricClientAgent", out bool isFirst);
 
         if (!isFirst)
         {
@@ -31,15 +30,14 @@ internal static class Program
         // ── Load configuration ─────────────────────────────────────────────
         var config = ConfigurationLoader.Load();
 
-        if (string.IsNullOrWhiteSpace(config.ApiBaseUrl) ||
-            string.IsNullOrWhiteSpace(config.DeviceAccessToken))
+        if (string.IsNullOrWhiteSpace(config.PipeName))
         {
             MessageBox.Show(
-                "Biometric ClientAgent is not configured.\n" +
-                "Please run device enrollment first.",
+                "Biometric ClientAgent is not configured.",
                 "Biometric Agent",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+
             return;
         }
 
@@ -57,10 +55,10 @@ internal static class Program
         var logger = loggerFactory.CreateLogger("Program");
 
         // ── HTTP client ────────────────────────────────────────────────────
-        var http = new HttpClient
+        using var http = new HttpClient(new AgentPipeHttpHandler())
         {
-            BaseAddress = new Uri(config.ApiBaseUrl.TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30)
+            BaseAddress = new Uri("http://agent.local/"),
+            Timeout = TimeSpan.FromSeconds(60)
         };
 
         // ── Staging directory (local screenshot buffer) ────────────────────
