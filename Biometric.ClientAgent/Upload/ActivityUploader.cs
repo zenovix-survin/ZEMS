@@ -128,7 +128,7 @@ public sealed class ActivityUploader
             var json = JsonSerializer.Serialize(payload, JsonOpts);
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            SetAuthHeader();
+            //SetAuthHeader();
             var response = await _http.PostAsync(
                 "api/monitoring/activities", content, ct);
 
@@ -149,9 +149,9 @@ public sealed class ActivityUploader
         }
     }
 
-    private void SetAuthHeader()
-    {
-        _http.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
-    }
+    //private void SetAuthHeader()
+    //{
+    //    _http.DefaultRequestHeaders.Authorization =
+    //        new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
+    //}
 }

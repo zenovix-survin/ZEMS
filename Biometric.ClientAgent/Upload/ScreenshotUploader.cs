@@ -113,7 +113,7 @@ public sealed class ScreenshotUploader
                 new MediaTypeHeaderValue("image/jpeg");
             content.Add(fileContent, "file", Path.GetFileName(filePath));
 
-            SetAuthHeader();
+            //SetAuthHeader();
             var response = await _http.PostAsync(
                 "api/monitoring/screenshot", content, ct);
 
@@ -183,9 +183,9 @@ public sealed class ScreenshotUploader
         }
     }
 
-    private void SetAuthHeader()
-    {
-        _http.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
-    }
+    //private void SetAuthHeader()
+    //{
+    //    _http.DefaultRequestHeaders.Authorization =
+    //        new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
+    //}
 }

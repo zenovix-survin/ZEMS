@@ -36,6 +36,12 @@ builder.Services.AddSingleton(sp =>
     return client;
 });
 
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<
+        Microsoft.Extensions.Options.IOptions<AgentServiceConfig>>().Value);
+
+builder.Services.AddHostedService<AgentPipeServer>();
+
 // ── Service registrations ──────────────────────────────────────────────────
 builder.Services.AddSingleton<CredentialStore>();
 builder.Services.AddSingleton<DeviceRegistrationService>();

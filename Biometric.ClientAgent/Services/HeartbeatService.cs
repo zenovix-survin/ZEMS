@@ -50,16 +50,22 @@ public sealed class HeartbeatService
         using var timer = new PeriodicTimer(
             TimeSpan.FromSeconds(_config.HeartbeatIntervalSeconds));
 
-        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct))
+        while (!ct.IsCancellationRequested &&
+               await timer.WaitForNextTickAsync(ct))
         {
             try
             {
-                await SendHeartbeatAsync(ct);
+                await ReportClientStatusAsync(ct);
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "HeartbeatService: heartbeat failed");
+                _logger.LogWarning(
+                    ex,
+                    "HeartbeatService: client status report failed.");
             }
         }
 
@@ -110,7 +116,7 @@ public sealed class HeartbeatService
     {
         try
         {
-            SetAuthHeader();
+            //SetAuthHeader();
             var json = JsonSerializer.Serialize(payload, JsonOpts);
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             var response = await _http.PostAsync(relativeUrl, content, ct);
@@ -123,9 +129,9 @@ public sealed class HeartbeatService
         }
     }
 
-    private void SetAuthHeader()
-    {
-        _http.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
-    }
+    //private void SetAuthHeader()
+    //{
+    //    _http.DefaultRequestHeaders.Authorization =
+    //        new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
+    //}
 }

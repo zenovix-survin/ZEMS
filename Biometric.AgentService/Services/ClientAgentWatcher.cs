@@ -70,59 +70,90 @@ public sealed class ClientAgentWatcher
 
     private void EnsureClientAgentRunning()
     {
-        var processes = Process.GetProcessesByName(ClientAgentProcessName);
-
-        if (processes.Length > 0)
-        {
-            // ClientAgent is running — nothing to do.
-            foreach (var p in processes) p.Dispose();
-            return;
-        }
-
-        _logger.LogInformation(
-            "ClientAgentWatcher: ClientAgent not running — attempting to start.");
-
-        if (!File.Exists(_config.ClientAgentExePath))
+        if (string.IsNullOrWhiteSpace(_config.ClientAgentExePath) ||
+            !File.Exists(_config.ClientAgentExePath))
         {
             _logger.LogWarning(
-                "ClientAgentWatcher: ClientAgent executable not found at {Path}",
+                "ClientAgent executable not found: {Path}",
                 _config.ClientAgentExePath);
+
             return;
         }
 
-        // TODO (production): Use WTSQueryUserToken + CreateProcessAsUser to
-        // launch the process specifically in the active interactive session (Session 1+).
-        // The current implementation calls ShellExecute which works in dev/test when
-        // the service is not running as LocalSystem.
-        //
-        // See: https://docs.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsqueryusertoken
-        //
-        LaunchClientAgentViaShell();
-    }
+        var activeSessions = SessionLauncher.GetActiveSessionIds();
 
-    private void LaunchClientAgentViaShell()
-    {
-        try
+        foreach (uint sessionId in activeSessions)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = _config.ClientAgentExePath,
-                UseShellExecute = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
+            if (IsClientAgentRunningInSession(sessionId))
+                continue;
 
-            using var proc = Process.Start(psi);
-            if (proc != null)
+            try
             {
                 _logger.LogInformation(
-                    "ClientAgentWatcher: ClientAgent started (PID {Pid})", proc.Id);
+                    "Starting ClientAgent in Windows session {SessionId}.",
+                    sessionId);
+
+                SessionLauncher.LaunchInSession(
+                    _config.ClientAgentExePath,
+                    sessionId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Could not start ClientAgent in session {SessionId}.",
+                    sessionId);
             }
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "ClientAgentWatcher: failed to start ClientAgent at {Path}",
-                _config.ClientAgentExePath);
-        }
     }
+
+    private static bool IsClientAgentRunningInSession(uint sessionId)
+    {
+        foreach (var process in Process.GetProcessesByName(
+                     "BiometricClientAgent"))
+        {
+            using (process)
+            {
+                try
+                {
+                    if ((uint)process.SessionId == sessionId)
+                        return true;
+                }
+                catch
+                {
+                    // Process may have exited while checking.
+                }
+            }
+        }
+
+        return false;
+    }
+
+    //private void LaunchClientAgentViaShell()
+    //{
+    //    try
+    //    {
+    //        var psi = new ProcessStartInfo
+    //        {
+    //            FileName = _config.ClientAgentExePath,
+    //            UseShellExecute = true,
+    //            WindowStyle = ProcessWindowStyle.Hidden
+    //        };
+
+    //        using var proc = Process.Start(psi);
+    //        if (proc != null)
+    //        {
+    //            _logger.LogInformation(
+    //                "ClientAgentWatcher: ClientAgent started (PID {Pid})", proc.Id);
+    //        }
+    //    }
+    //    catch (Exception ex)
+    //    {
+    //        _logger.LogError(ex,
+    //            "ClientAgentWatcher: failed to start ClientAgent at {Path}",
+    //            _config.ClientAgentExePath);
+    //    }
+    //}     
 }
+//This checks all active Windows sessions, including active RDP sessions. The existing watcher timer checks again periodically,
+//so a newly logged-in or reconnected session can be picked up.
