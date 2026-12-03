@@ -672,14 +672,14 @@ namespace BiometricSystem.Biometric.Application.Services
         // ACTIVITY INGESTION
         // ------------------------------------------------
 
-        public async Task<bool> SaveActivitiesAsync(
-            string deviceToken,
-            EmployeeActivityBatchDto request)
+        public async Task<EmployeeActivityBatchResultDto?> SaveActivitiesAsync(
+     string deviceToken,
+     EmployeeActivityBatchDto request)
         {
             var device = await GetAuthenticatedDeviceAsync(deviceToken);
 
             if (device == null)
-                return false;
+                return null;
 
             var mapping = await _context.EmployeeComputerMappings
                 .Include(m => m.Employee)
@@ -690,167 +690,235 @@ namespace BiometricSystem.Biometric.Application.Services
                     m.Employee.IsActive);
 
             if (mapping == null)
-                return false;
+                return null;
 
-            if (request.Activities == null ||
+            if (request?.Activities == null ||
                 request.Activities.Count == 0 ||
                 request.Activities.Count > 500)
-                return false;
+            {
+                throw new ArgumentException(
+                    "Activity batch must contain between 1 and 500 records.");
+            }
 
             var now = DateTime.UtcNow;
             var minimumAllowedTime = now.AddDays(-7);
             var maximumAllowedTime = now.AddMinutes(5);
 
-            var validActivityTypes = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-    {
-        "ApplicationUsage",
-        "WebsiteVisit",
-        "Idle",
-        "Active"
-    };
+            var results = new List<EmployeeActivityItemResultDto>();
+            var activitiesToSave = new List<EmployeeActivityLog>();
 
-            var validActivities = new List<EmployeeActivityLog>();
+            // Prevent the same event ID appearing multiple times in one batch.
+            var seenIds = new HashSet<Guid>();
 
             foreach (var activity in request.Activities)
             {
-                // Validate event ID.
-                if (activity.ClientEventId == Guid.Empty)
-                    return false;
-
-                // Validate activity type.
-                if (string.IsNullOrWhiteSpace(activity.ActivityType) ||
-                    !validActivityTypes.Contains(activity.ActivityType.Trim()))
+                var result = new EmployeeActivityItemResultDto
                 {
-                    return false;
+                    ClientEventId = activity.ClientEventId
+                };
+
+                results.Add(result);
+
+                if (activity.ClientEventId == Guid.Empty)
+                {
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Client event ID cannot be empty.";
+                    continue;
                 }
 
-                // Completed intervals require both timestamps.
-                if (activity.StartedAtUtc == null ||
+                if (!seenIds.Add(activity.ClientEventId))
+                {
+                    result.Status = "Duplicate";
+                    result.ErrorMessage = "Event ID was already included in this batch.";
+                    continue;
+                }
+
+                var activityType = activity.ActivityType?.Trim();
+
+                if (string.IsNullOrWhiteSpace(activityType))
+                {
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Activity type is required.";
+                    continue;
+                }
+
+                var canonicalType = activityType.ToLowerInvariant() switch
+                {
+                    "applicationusage" => "ApplicationUsage",
+                    "websitevisit" => "WebsiteVisit",
+                    "idle" => "Idle",
+                    "active" => "Active",
+                    _ => null
+                };
+
+                if (canonicalType == null)
+                {
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Unsupported activity type.";
+                    continue;
+                }
+
+                if (activity.StartedAtUtc == default ||
                     activity.EndedAtUtc == null)
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Start and end timestamps are required.";
+                    continue;
                 }
 
                 var startedAtUtc = activity.StartedAtUtc;
                 var endedAtUtc = activity.EndedAtUtc.Value;
 
-                // Require UTC values.
                 if (startedAtUtc.Kind != DateTimeKind.Utc ||
-      endedAtUtc.Kind != DateTimeKind.Utc)
+                    endedAtUtc.Kind != DateTimeKind.Utc)
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Activity timestamps must be UTC.";
+                    continue;
                 }
 
                 if (startedAtUtc < minimumAllowedTime ||
                     endedAtUtc > maximumAllowedTime)
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Activity timestamp is outside the allowed range.";
+                    continue;
                 }
 
                 if (endedAtUtc <= startedAtUtc)
-                    return false;
+                {
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Activity end time must be after start time.";
+                    continue;
+                }
 
                 var duration = (endedAtUtc - startedAtUtc).TotalSeconds;
 
                 if (duration <= 0 || duration > 86400)
-                    return false;
-
-                // Validate the fields associated with the activity.
-                if (activity.ActivityType.Equals(
-                        "ApplicationUsage",
-                        StringComparison.OrdinalIgnoreCase) &&
-                    string.IsNullOrWhiteSpace(activity.ApplicationName))
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Activity duration must be between 1 second and 24 hours.";
+                    continue;
                 }
 
-                if (activity.ActivityType.Equals(
-                        "WebsiteVisit",
-                        StringComparison.OrdinalIgnoreCase) &&
+                if (canonicalType == "WebsiteVisit" &&
                     string.IsNullOrWhiteSpace(activity.WebsiteUrl))
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "Website URL is required for website activity.";
+                    continue;
                 }
 
                 if (activity.ApplicationName?.Length > 255 ||
                     activity.WindowTitle?.Length > 1000 ||
                     activity.WebsiteUrl?.Length > 2048)
                 {
-                    return false;
+                    result.Status = "Rejected";
+                    result.ErrorMessage = "One or more activity fields exceed the allowed length.";
+                    continue;
                 }
 
-                validActivities.Add(new EmployeeActivityLog
+                // Preserve intervals even if Windows could not identify the process.
+                var applicationName = activity.ApplicationName?.Trim();
+
+                if (canonicalType == "ApplicationUsage" &&
+                    string.IsNullOrWhiteSpace(applicationName))
+                {
+                    applicationName = "Unknown";
+                }
+
+                activitiesToSave.Add(new EmployeeActivityLog
                 {
                     ClientEventId = activity.ClientEventId,
                     EmployeeId = mapping.EmployeeId,
                     ComputerDeviceId = device.Id,
-                    ActivityType = activity.ActivityType.Trim(),
-                    ApplicationName = activity.ApplicationName?.Trim(),
+                    ActivityType = canonicalType,
+                    ApplicationName = applicationName,
                     WindowTitle = activity.WindowTitle?.Trim(),
                     WebsiteUrl = activity.WebsiteUrl?.Trim(),
-                    StartedAtUtc = activity.StartedAtUtc,
-                    EndedAtUtc = activity.EndedAtUtc,
-                    DurationSeconds = (int)Math.Round(
-                        duration,
-                        MidpointRounding.AwayFromZero),
+                    StartedAtUtc = startedAtUtc,
+                    EndedAtUtc = endedAtUtc,
+                    DurationSeconds = Math.Max(
+                        1,
+                        (int)Math.Round(
+                            duration,
+                            MidpointRounding.AwayFromZero)),
                     ProductivityCategory = "Unclassified"
                 });
             }
 
-            // Load active rules once for this batch.
-            var rules = await _context.ProductivityRules
-                .Where(x => x.IsActive)
-                .OrderByDescending(x => x.Priority)
-                .ThenBy(x => x.Id)
-                .ToListAsync();
+            // Find events already stored on the server.
+            var candidateIds = activitiesToSave
+                .Select(x => x.ClientEventId)
+                .ToList();
 
-            foreach (var activity in validActivities)
+            var existingIds = candidateIds.Count == 0
+                ? new HashSet<Guid>()
+                : (await _context.EmployeeActivityLogs
+                    .Where(x =>
+                        x.ComputerDeviceId == device.Id &&
+                        candidateIds.Contains(x.ClientEventId))
+                    .Select(x => x.ClientEventId)
+                    .ToListAsync())
+                    .ToHashSet();
+
+            var newActivities = activitiesToSave
+                .Where(x => !existingIds.Contains(x.ClientEventId))
+                .ToList();
+
+            // Mark existing events as duplicates.
+            foreach (var result in results.Where(x => x.Status == string.Empty))
             {
-                activity.ProductivityCategory =
-                    ClassifyActivity(activity, rules);
+                if (existingIds.Contains(result.ClientEventId))
+                {
+                    result.Status = "Duplicate";
+                    result.ErrorMessage = null;
+                }
             }
 
-            // Check for duplicates already stored.
-            var incomingIds = validActivities
-                .Select(x => x.ClientEventId)
-                .Distinct()
-                .ToList();
-
-            if (incomingIds.Count != validActivities.Count)
-                return false;
-
-            var existingIds = await _context.EmployeeActivityLogs
-                .Where(x =>
-                    x.ComputerDeviceId == device.Id &&
-                    incomingIds.Contains(x.ClientEventId))
-                .Select(x => x.ClientEventId)
-                .ToListAsync();
-
-            var existingSet = existingIds.ToHashSet();
-
-            var newActivities = validActivities
-                .Where(x => !existingSet.Contains(x.ClientEventId))
-                .ToList();
-
-            if (newActivities.Count == 0)
-                return true;
-
-            _context.EmployeeActivityLogs.AddRange(newActivities);
-
-            try
+            // Classify valid, new events.
+            if (newActivities.Count > 0)
             {
+                var rules = await _context.ProductivityRules
+                    .Where(x => x.IsActive)
+                    .OrderByDescending(x => x.Priority)
+                    .ThenBy(x => x.Id)
+                    .ToListAsync();
+
+                foreach (var activity in newActivities)
+                {
+                    activity.ProductivityCategory =
+                        ClassifyActivity(activity, rules);
+                }
+
+                _context.EmployeeActivityLogs.AddRange(newActivities);
+
+                // Do not swallow database errors. If saving fails, the API must
+                // return an error so the client retains the pending batch.
                 await _context.SaveChangesAsync();
-                return true;
             }
-            catch (DbUpdateException)
+
+            // Mark newly saved events as accepted.
+            var acceptedIds = newActivities
+                .Select(x => x.ClientEventId)
+                .ToHashSet();
+
+            foreach (var result in results.Where(x => x.Status == string.Empty))
             {
-                // The unique index is the final protection against
-                // simultaneous duplicate requests.
-                // A production implementation should distinguish
-                // unique-key conflicts from other database failures.
-                return false;
+                if (acceptedIds.Contains(result.ClientEventId))
+                {
+                    result.Status = "Accepted";
+                    result.ErrorMessage = null;
+                }
             }
+
+            return new EmployeeActivityBatchResultDto
+            {
+                AcceptedCount = results.Count(x => x.Status == "Accepted"),
+                DuplicateCount = results.Count(x => x.Status == "Duplicate"),
+                RejectedCount = results.Count(x => x.Status == "Rejected"),
+                Results = results
+            };
         }
 
         private static string ClassifyActivity(EmployeeActivityLog activity, List<ProductivityRule> rules)

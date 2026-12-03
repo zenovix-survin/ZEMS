@@ -96,7 +96,14 @@
             public string Status { get; set; } = string.Empty;
             public string? ErrorMessage { get; set; }
         }
+        public class EmployeeActivityBatchResultDto
+        {
+            public int AcceptedCount { get; set; }
+            public int DuplicateCount { get; set; }
+            public int RejectedCount { get; set; }
 
+            public List<EmployeeActivityItemResultDto> Results { get; set; } = new();
+        }
         public class EmployeeActivityResponseDto
         {
             public int Id { get; set; }

@@ -1,9 +1,9 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Text;
 using Biometric.ClientAgent.Models;
 using Biometric.ClientAgent.Native;
+using Biometric.ClientAgent.Storage;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
+using System.Text;
 
 namespace Biometric.ClientAgent.Collectors;
 
@@ -20,7 +20,7 @@ namespace Biometric.ClientAgent.Collectors;
 public sealed class ActivityCollector : IDisposable
 {
     private readonly ClientAgentConfig _config;
-    private readonly ConcurrentQueue<CompletedActivityInterval> _queue;
+    private readonly ActivityQueueStore _queue;
     private readonly ILogger<ActivityCollector> _logger;
     private readonly PeriodicTimer _pollTimer;
 
@@ -29,7 +29,7 @@ public sealed class ActivityCollector : IDisposable
 
     public ActivityCollector(
         ClientAgentConfig config,
-        ConcurrentQueue<CompletedActivityInterval> sharedQueue,
+        ActivityQueueStore sharedQueue,
         ILogger<ActivityCollector> logger)
     {
         _config = config;

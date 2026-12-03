@@ -1,7 +1,6 @@
-using System.Collections.Concurrent;
 using Biometric.ClientAgent.Collectors;
 using Biometric.ClientAgent.Models;
-using Biometric.ClientAgent.Services;
+using Biometric.ClientAgent.Storage;
 using Biometric.ClientAgent.Upload;
 using Microsoft.Extensions.Logging;
 
@@ -44,7 +43,14 @@ public sealed class MonitoringOrchestrator : IDisposable
         _logger.LogInformation("MonitoringOrchestrator starting all loops...");
 
         // Shared queue between ActivityCollector and ActivityUploader.
-        var activityQueue = new ConcurrentQueue<CompletedActivityInterval>();
+        var queueDirectory = Path.Combine(
+     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+     "BiometricAgent");
+
+        Directory.CreateDirectory(queueDirectory);
+
+        var activityQueue = new ActivityQueueStore(
+            Path.Combine(queueDirectory, "activity-queue.db"));
 
         // Instantiate collectors and uploaders.
         var activityCollector = new ActivityCollector(
@@ -73,29 +79,70 @@ public sealed class MonitoringOrchestrator : IDisposable
         // Run all loops concurrently. Any unhandled exception in a loop
         // is surfaced here without killing the other loops.
         await Task.WhenAll(
-            RunSafe(activityCollector.RunAsync(ct), nameof(ActivityCollector)),
-            RunSafe(screenshotCollector.RunAsync(ct), nameof(ScreenshotCollector)),
-            RunSafe(activityUploader.RunAsync(ct), nameof(ActivityUploader)),
-            RunSafe(screenshotUploader.RunAsync(ct), nameof(ScreenshotUploader)),
-            RunSafe(heartbeatService.RunAsync(ct), nameof(HeartbeatService))
-        );
+     RunResilientAsync(
+         () => activityCollector.RunAsync(ct),
+         nameof(ActivityCollector), ct),
+
+     RunResilientAsync(
+         () => screenshotCollector.RunAsync(ct),
+         nameof(ScreenshotCollector), ct),
+
+     RunResilientAsync(
+         () => activityUploader.RunAsync(ct),
+         nameof(ActivityUploader), ct),
+
+     RunResilientAsync(
+         () => screenshotUploader.RunAsync(ct),
+         nameof(ScreenshotUploader), ct),
+
+     RunResilientAsync(
+         () => heartbeatService.RunAsync(ct),
+         nameof(HeartbeatService), ct)
+ );
 
         _logger.LogInformation("MonitoringOrchestrator: all loops stopped.");
     }
 
-    private async Task RunSafe(Task task, string name)
+    private async Task RunResilientAsync(
+    Func<Task> loop,
+    string name,
+    CancellationToken ct)
     {
-        try
+        const int retryDelaySeconds = 5;
+
+        while (!ct.IsCancellationRequested)
         {
-            await task;
-        }
-        catch (OperationCanceledException)
-        {
-            // Normal shutdown — ignore.
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "MonitoringOrchestrator: unhandled error in {Loop}", name);
+            try
+            {
+                await loop();
+
+                // Normal completion means the loop intentionally stopped.
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Expected application shutdown.
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "MonitoringOrchestrator: {Loop} failed. Retrying in {Delay} seconds.",
+                    name,
+                    retryDelaySeconds);
+
+                try
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(retryDelaySeconds),
+                        ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
         }
     }
 
