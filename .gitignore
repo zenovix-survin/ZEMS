@@ -1,6 +1,6 @@
 # Build output
-bin/
-obj/
+[Bb]in/
+[Oo]bj/
 
 # Visual Studio
 .vs/
@@ -15,4 +15,6 @@ appsettings.Development.json
 secrets.json
 
 # Publish output
+BiometricAgent/
 publish/
+[Pp]ublish/

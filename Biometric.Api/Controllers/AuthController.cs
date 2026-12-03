@@ -121,23 +121,47 @@ namespace BiometricSystem.Biometric.Api.Controllers
 
         private string GenerateJwtToken(User user, out DateTime expiresAt)
         {
-            var keyString = _config["Jwt:Key"] ?? "BiometricSystemSuperSecretSecurityKey2026!#ForEmployeeAuthPortal";
-            var issuer = _config["Jwt:Issuer"] ?? "BiometricSystem";
-            var audience = _config["Jwt:Audience"] ?? "BiometricSystemClient";
-            var expiryDays = int.TryParse(_config["Jwt:ExpiryDays"], out var days) ? days : 7;
+            var keyString = _config["Jwt:Key"]
+                ?? throw new InvalidOperationException(
+                    "JWT signing key is not configured.");
 
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(keyString));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+            var issuer = _config["Jwt:Issuer"]
+                ?? throw new InvalidOperationException(
+                    "JWT issuer is not configured.");
+
+            var audience = _config["Jwt:Audience"]
+                ?? throw new InvalidOperationException(
+                    "JWT audience is not configured.");
+
+            var expiryDays = int.TryParse(
+                _config["Jwt:ExpiryDays"],
+                out var days) && days > 0
+                    ? days
+                    : 7;
+
+            var keyBytes = Encoding.UTF8.GetBytes(keyString);
+
+            if (keyBytes.Length < 32)
+            {
+                throw new InvalidOperationException(
+                    "JWT signing key must be at least 32 bytes long.");
+            }
+
+            var key = new SymmetricSecurityKey(keyBytes);
+
+            var creds = new SigningCredentials(
+                key,
+                SecurityAlgorithms.HmacSha256);
 
             expiresAt = DateTime.UtcNow.AddDays(expiryDays);
 
             var claims = new List<Claim>
-            {
-                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim(ClaimTypes.Name, user.Username),
-                new Claim(ClaimTypes.Role, user.Role),
-                new Claim("employee_id", user.EmployeeId?.ToString() ?? "0")
-            };
+    {
+        new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+        new Claim(ClaimTypes.Name, user.Username),
+        new Claim(ClaimTypes.Role, user.Role),
+        new Claim("employee_id", user.EmployeeId?.ToString() ?? "0")
+    };
 
             var token = new JwtSecurityToken(
                 issuer: issuer,

@@ -15,9 +15,9 @@ namespace BiometricSystem.Biometric.Application.Interfaces
             string deviceToken,
             ClientStatusDto request);
 
-        Task<bool> SaveActivitiesAsync(
-            string deviceToken,
-            EmployeeActivityBatchDto request);
+        Task<EmployeeActivityBatchResultDto?> SaveActivitiesAsync(
+     string deviceToken,
+     EmployeeActivityBatchDto request);
 
         Task<bool> SaveScreenshotAsync(string deviceToken, UploadScreenshotFormDto request);
         Task<List<EmployeeScreenshotResponseDto>> GetEmployeeScreenshotsAsync(int employeeId, DateTime date);

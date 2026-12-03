@@ -1,37 +1,43 @@
-using System.Collections.Concurrent;
-using System.Net.Http.Headers;
+
 using System.Text;
 using System.Text.Json;
 using Biometric.ClientAgent.Models;
+using Biometric.ClientAgent.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Biometric.ClientAgent.Upload;
 
-/// <summary>
-/// Drains the completed-activity queue and POSTs batches to the API.
-///
-/// Design rules:
-///  • Runs on its own timer, independent of the ActivityCollector poll timer.
-///  • Respects configurable batch size (default 100 events per request).
-///  • ClientEventId makes every batch idempotent — safe to retry on failure.
-///  • Failed batches are re-queued so no data is lost on transient errors.
-///  • Bearer token is attached from config (issued by AgentService on registration).
-/// </summary>
 public sealed class ActivityUploader
 {
     private readonly ClientAgentConfig _config;
-    private readonly ConcurrentQueue<CompletedActivityInterval> _queue;
+    private readonly ActivityQueueStore _queue;
     private readonly HttpClient _http;
     private readonly ILogger<ActivityUploader> _logger;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
     };
+
+    private sealed class ActivityBatchResult
+    {
+        public int AcceptedCount { get; set; }
+        public int DuplicateCount { get; set; }
+        public int RejectedCount { get; set; }
+        public List<ActivityItemResult> Results { get; set; } = new();
+    }
+
+    private sealed class ActivityItemResult
+    {
+        public Guid ClientEventId { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string? ErrorMessage { get; set; }
+    }
 
     public ActivityUploader(
         ClientAgentConfig config,
-        ConcurrentQueue<CompletedActivityInterval> sharedQueue,
+        ActivityQueueStore sharedQueue,
         HttpClient httpClient,
         ILogger<ActivityUploader> logger)
     {
@@ -51,66 +57,90 @@ public sealed class ActivityUploader
         using var timer = new PeriodicTimer(
             TimeSpan.FromSeconds(_config.ActivityUploadIntervalSeconds));
 
-        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct))
+        while (!ct.IsCancellationRequested &&
+               await timer.WaitForNextTickAsync(ct))
         {
             try
             {
                 await FlushAsync(ct);
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "ActivityUploader: unexpected error during flush");
+                _logger.LogError(
+                    ex,
+                    "ActivityUploader: flush failed. Pending records remain in local storage.");
             }
         }
 
-        // Final flush on shutdown.
-        await FlushAsync(CancellationToken.None);
+        try
+        {
+            await FlushAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "ActivityUploader: final flush failed. Records remain stored locally.");
+        }
+
         _logger.LogInformation("ActivityUploader stopped.");
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Flush
-    // ─────────────────────────────────────────────────────────────────────────
-
     private async Task FlushAsync(CancellationToken ct)
     {
-        if (_queue.IsEmpty) return;
+        var batch = _queue.GetBatch(_config.ActivityUploadBatchSize);
 
-        // Drain up to BatchSize items.
-        var batch = new List<CompletedActivityInterval>(_config.ActivityUploadBatchSize);
-        while (batch.Count < _config.ActivityUploadBatchSize && _queue.TryDequeue(out var item))
-            batch.Add(item);
+        if (batch.Count == 0)
+            return;
 
-        if (batch.Count == 0) return;
+        _logger.LogInformation(
+            "ActivityUploader: attempting to upload {Count} pending intervals.",
+            batch.Count);
 
-        _logger.LogDebug("ActivityUploader: uploading {Count} intervals", batch.Count);
+        var result = await PostBatchAsync(batch, ct);
 
-        bool success = await PostBatchAsync(batch, ct);
-
-        if (!success)
+        if (result == null)
         {
-            // Re-queue all items so they are retried next flush.
             _logger.LogWarning(
-                "ActivityUploader: batch upload failed — re-queuing {Count} intervals",
+                "ActivityUploader: no valid per-record acknowledgement received. {Count} records remain pending.",
                 batch.Count);
-            foreach (var item in batch)
-                _queue.Enqueue(item);
+
+            return;
         }
-        else
-        {
-            _logger.LogInformation(
-                "ActivityUploader: uploaded {Count} intervals", batch.Count);
-        }
+
+        var acceptedOrDuplicate = result.Results
+            .Where(x => x.Status is "Accepted" or "Duplicate")
+            .Select(x => x.ClientEventId)
+            .ToList();
+
+        var rejected = result.Results
+            .Where(x => x.Status == "Rejected")
+            .Select(x => (x.ClientEventId, x.ErrorMessage))
+            .ToList();
+
+        // Rejected events are retained in the local rejected table.
+        _queue.Reject(rejected);
+
+        // Only acknowledged accepted/duplicate records are deleted.
+        _queue.Delete(acceptedOrDuplicate);
+
+        _logger.LogInformation(
+            "ActivityUploader: processed batch. Accepted={Accepted}, Duplicates={Duplicates}, Rejected={Rejected}.",
+            result.AcceptedCount,
+            result.DuplicateCount,
+            result.RejectedCount);
     }
 
-    private async Task<bool> PostBatchAsync(
+    private async Task<ActivityBatchResult?> PostBatchAsync(
         List<CompletedActivityInterval> batch,
         CancellationToken ct)
     {
         try
         {
-            // Map to the wire DTO that matches EmployeeActivityBatchDto on the server.
             var payload = new
             {
                 activities = batch.Select(i => new
@@ -126,32 +156,81 @@ public sealed class ActivityUploader
             };
 
             var json = JsonSerializer.Serialize(payload, JsonOpts);
-            using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            //SetAuthHeader();
-            var response = await _http.PostAsync(
-                "api/monitoring/activities", content, ct);
+            using var content = new StringContent(
+                json,
+                Encoding.UTF8,
+                "application/json");
+
+            using var response = await _http.PostAsync(
+                "api/monitoring/activities",
+                content,
+                ct);
 
             if (!response.IsSuccessStatusCode)
             {
+                var responseBody =
+                    await response.Content.ReadAsStringAsync(ct);
+
                 _logger.LogWarning(
-                    "ActivityUploader: API returned {Status}",
-                    (int)response.StatusCode);
-                return false;
+                    "ActivityUploader: API returned {Status}. Response: {Body}",
+                    (int)response.StatusCode,
+                    responseBody);
+
+                return null;
             }
 
-            return true;
+            var responseJson =
+                await response.Content.ReadAsStringAsync(ct);
+
+            var result = JsonSerializer.Deserialize<ActivityBatchResult>(
+                responseJson,
+                JsonOpts);
+
+            if (result?.Results == null)
+                return null;
+
+            // Validate the acknowledgement before changing the local queue.
+            var expectedIds = batch
+                .Select(x => x.ClientEventId)
+                .ToHashSet();
+
+            var returnedIds = result.Results
+                .Select(x => x.ClientEventId)
+                .ToList();
+
+            if (returnedIds.Count != expectedIds.Count ||
+                returnedIds.Distinct().Count() != returnedIds.Count ||
+                !expectedIds.SetEquals(returnedIds))
+            {
+                _logger.LogWarning(
+                    "ActivityUploader: API acknowledgement did not match the submitted batch. Keeping all records pending.");
+
+                return null;
+            }
+
+            if (result.Results.Any(x =>
+                x.Status is not ("Accepted" or "Duplicate" or "Rejected")))
+            {
+                _logger.LogWarning(
+                    "ActivityUploader: API returned an unknown activity status. Keeping all records pending.");
+
+                return null;
+            }
+
+            return result;
         }
-        catch (HttpRequestException ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "ActivityUploader: HTTP request failed");
-            return false;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "ActivityUploader: upload failed. Batch will remain pending.");
+
+            return null;
         }
     }
-
-    //private void SetAuthHeader()
-    //{
-    //    _http.DefaultRequestHeaders.Authorization =
-    //        new AuthenticationHeaderValue("Bearer", _config.DeviceAccessToken);
-    //}
 }

@@ -114,29 +114,34 @@ namespace BiometricSystem.Biometric.Api.Controllers
         [AllowAnonymous]
         [HttpPost("activities")]
         public async Task<IActionResult> SaveActivities(
-            [FromBody] EmployeeActivityBatchDto request)
+    [FromBody] EmployeeActivityBatchDto request)
         {
             var token = GetDeviceToken();
 
             if (token == null)
                 return Unauthorized();
 
-            var success = await _monitoringService.SaveActivitiesAsync(
-                token,
-                request);
-
-            if (!success)
+            if (request?.Activities == null ||
+                request.Activities.Count == 0 ||
+                request.Activities.Count > 500)
             {
                 return BadRequest(new
                 {
-                    message = "Activity batch could not be processed."
+                    message = "Activity batch must contain between 1 and 500 records."
                 });
             }
 
-            return Ok(new
-            {
-                message = "Activities saved successfully."
-            });
+            var result = await _monitoringService.SaveActivitiesAsync(
+                token,
+                request);
+
+            if (result == null)
+                return Unauthorized(new
+                {
+                    message = "Invalid device or inactive employee mapping."
+                });
+
+            return Ok(result);
         }
 
         // SCREENSHOT METADATA
