@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "ZEMS Browser Activity",
+  "version": "1.0.0",
+  "description": "Reports the active Chrome or Edge tab to the locally installed ZEMS ClientAgent.",
+  "permissions": ["tabs", "windows", "nativeMessaging"],
+  "background": {
+    "service_worker": "service-worker.js"
+  }
+}
