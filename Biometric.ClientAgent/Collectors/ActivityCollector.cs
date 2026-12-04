@@ -124,7 +124,7 @@ public sealed class ActivityCollector : IDisposable
         var browserProcess = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
             || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase);
         var stateIsFresh = browserState.ObservedAtUtc != default
-            && (DateTime.UtcNow - browserState.ObservedAtUtc).TotalSeconds <= 10;
+            && (DateTime.UtcNow - browserState.ObservedAtUtc).TotalSeconds <= 60;
         var browserMatches = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(browserState.Browser, "Google Chrome", StringComparison.OrdinalIgnoreCase)
             || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase)
