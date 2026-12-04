@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text.Json;
 using Biometric.ClientAgent.Models;
@@ -8,20 +9,49 @@ namespace Biometric.ClientAgent.Services;
 public sealed class BrowserActivityPipeServer
 {
     private const string PipeName = "ZemsBrowserActivityPipe";
+    private const int MaxConnections = 10;
     private readonly ILogger<BrowserActivityPipeServer> _logger;
+
     public BrowserActivityPipeServer(ILogger<BrowserActivityPipeServer> logger) => _logger = logger;
 
     public async Task RunAsync(CancellationToken ct)
     {
         _logger.LogInformation("Browser activity pipe listening.");
-        while (!ct.IsCancellationRequested)
+        var handlers = new ConcurrentBag<Task>();
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var pipe = new NamedPipeServerStream(PipeName, PipeDirection.In, MaxConnections,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                try
+                {
+                    await pipe.WaitForConnectionAsync(ct);
+                    handlers.Add(HandleClientAsync(pipe, ct));
+                }
+                catch
+                {
+                    await pipe.DisposeAsync();
+                    throw;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            try { await Task.WhenAll(handlers); }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
+    {
+        await using (pipe)
+        using (var reader = new StreamReader(pipe))
         {
             try
             {
-                await using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.In, 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await pipe.WaitForConnectionAsync(ct);
-                using var reader = new StreamReader(pipe);
                 while (pipe.IsConnected && !ct.IsCancellationRequested)
                 {
                     var line = await reader.ReadLineAsync(ct);
@@ -29,12 +59,8 @@ public sealed class BrowserActivityPipeServer
                     ProcessMessage(line);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Browser activity pipe disconnected; restarting.");
-                await Task.Delay(1000, ct);
-            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex) { _logger.LogDebug(ex, "Browser native host disconnected."); }
         }
     }
 
@@ -59,7 +85,7 @@ public sealed class BrowserActivityPipeServer
             }
             else if (type == "browser-focus")
             {
-                var focused = root.TryGetProperty("focused", out var f) && f.GetBoolean();
+                var focused = root.TryGetProperty("focused", out var focus) && focus.GetBoolean();
                 BrowserActivityState.Update(browser, null, null, focused, timestamp);
             }
         }
