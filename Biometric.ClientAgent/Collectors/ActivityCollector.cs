@@ -117,9 +117,25 @@ public sealed class ActivityCollector : IDisposable
             processName = string.Empty;
         }
 
-        // Website URL — populated by browser extension via local named pipe (future).
-        // For now, we can infer from window title for known browsers.
-        string? websiteUrl = TryExtractUrlFromTitle(processName, windowTitle);
+        // Use browser extension data only when it is recent and the foreground
+        // process matches the browser that reported the active tab.
+        string? websiteUrl = null;
+        var browserState = BrowserActivityState.GetSnapshot();
+        var browserProcess = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase);
+        var stateIsFresh = browserState.ObservedAtUtc != default
+            && (DateTime.UtcNow - browserState.ObservedAtUtc).TotalSeconds <= 10;
+        var browserMatches = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(browserState.Browser, "Google Chrome", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(browserState.Browser, "Microsoft Edge", StringComparison.OrdinalIgnoreCase);
+
+        if (browserProcess && browserMatches && browserState.Focused && stateIsFresh)
+        {
+            websiteUrl = browserState.Url;
+            if (!string.IsNullOrWhiteSpace(browserState.Title))
+                windowTitle = browserState.Title!;
+        }
 
         return new WindowObservation
         {
@@ -205,30 +221,6 @@ public sealed class ActivityCollector : IDisposable
         }
 
         _current = null;
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // URL heuristic (until browser extension is built)
-    // ─────────────────────────────────────────────────────────────────────────
-
-    private static readonly HashSet<string> KnownBrowsers =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "iexplore"
-        };
-
-    /// <summary>
-    /// Browsers put the page title in the window title: "Page Title - Browser Name".
-    /// We cannot extract the URL from the title reliably — that requires a browser
-    /// extension or UI Automation. This method returns null until the extension is built.
-    ///
-    /// When the browser extension is added it will push URLs via a local named-pipe
-    /// and the collector will read them from a shared dictionary keyed by process ID.
-    /// </summary>
-    private static string? TryExtractUrlFromTitle(string processName, string windowTitle)
-    {
-        // Placeholder: return null; extension will fill this in.
-        return null;
     }
 
     public void Dispose()
