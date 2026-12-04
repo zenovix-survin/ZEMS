@@ -1,6 +1,5 @@
 <Solution>
   <Project Path="Biometric.AgentService/Biometric.AgentService.csproj" />
   <Project Path="Biometric.ClientAgent/Biometric.ClientAgent.csproj" />
-  <Project Path="Biometric.BrowserNativeHost/Biometric.BrowserNativeHost.csproj" />
   <Project Path="BiometricSystem.csproj" />
 </Solution>
