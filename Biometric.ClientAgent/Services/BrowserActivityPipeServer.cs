@@ -82,6 +82,9 @@ public sealed class BrowserActivityPipeServer
                 if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                     (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
                     BrowserActivityState.Update(browser, uri.AbsoluteUri, title, true, timestamp);
+                else
+                    // An active restricted/internal page must clear the previous website URL.
+                    BrowserActivityState.Update(browser, null, null, true, timestamp);
             }
             else if (type == "browser-focus")
             {
