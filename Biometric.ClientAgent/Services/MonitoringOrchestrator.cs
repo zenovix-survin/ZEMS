@@ -53,6 +53,9 @@ public sealed class MonitoringOrchestrator : IDisposable
             Path.Combine(queueDirectory, "activity-queue.db"));
 
         // Instantiate collectors and uploaders.
+        var browserPipeServer = new BrowserActivityPipeServer(
+            _loggerFactory.CreateLogger<BrowserActivityPipeServer>());
+
         var activityCollector = new ActivityCollector(
             _config, activityQueue,
             _loggerFactory.CreateLogger<ActivityCollector>());
@@ -79,6 +82,10 @@ public sealed class MonitoringOrchestrator : IDisposable
         // Run all loops concurrently. Any unhandled exception in a loop
         // is surfaced here without killing the other loops.
         await Task.WhenAll(
+     RunResilientAsync(
+         () => browserPipeServer.RunAsync(ct),
+         nameof(BrowserActivityPipeServer), ct),
+
      RunResilientAsync(
          () => activityCollector.RunAsync(ct),
          nameof(ActivityCollector), ct),
