@@ -6,6 +6,7 @@ namespace BiometricSystem.Biometric.Application.Interfaces
     {
         Task<RegisterComputerResponseDto?> RegisterComputerAsync(
            RegisterComputerRequestDto request);
+        Task<DeviceTokenRefreshResponseDto?> RefreshDeviceTokenAsync(string deviceToken);
 
         Task<bool> HeartbeatAsync(
             string deviceToken,
@@ -15,11 +16,12 @@ namespace BiometricSystem.Biometric.Application.Interfaces
             string deviceToken,
             ClientStatusDto request);
 
+        Task<bool> ReassignDeviceAsync(int deviceId, ReassignDeviceRequestDto request);
+        Task<MonitoringConfigDto?> GetDeviceMonitoringConfigAsync(string deviceToken);
         Task<EmployeeActivityBatchResultDto?> SaveActivitiesAsync(
-     string deviceToken,
-     EmployeeActivityBatchDto request);
+     string deviceToken, string windowsUserName, EmployeeActivityBatchDto request);
 
-        Task<bool> SaveScreenshotAsync(string deviceToken, UploadScreenshotFormDto request);
+        Task<bool> SaveScreenshotAsync(string deviceToken, string windowsUserName, UploadScreenshotFormDto request);
         Task<List<EmployeeScreenshotResponseDto>> GetEmployeeScreenshotsAsync(int employeeId, DateTime date);
         Task<(Stream? FileStream, string? ContentType)?> GetScreenshotFileAsync(int screenshotId);
 

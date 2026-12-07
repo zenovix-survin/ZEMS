@@ -82,7 +82,8 @@ public sealed class Worker : BackgroundService
 
         // ── Step 2: Run service loops in parallel ─────────────────────────
         await Task.WhenAll(
-            RunHeartbeatLoopAsync(stoppingToken),
+            RunHeartbeatLoopAsync(stoppingToken), 
+            RunTokenRenewalLoopAsync(stoppingToken),
             _watcher.RunAsync(stoppingToken)
         );
 
@@ -151,5 +152,125 @@ public sealed class Worker : BackgroundService
         {
             _logger.LogWarning(ex, "AgentService: heartbeat HTTP error");
         }
+    }
+    private async Task RunTokenRenewalLoopAsync(CancellationToken ct)
+    {
+        _logger.LogInformation("Device token renewal loop started.");
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var expiry = _credentials.ReadDeviceAccessTokenExpiresAtUtc();
+
+                // If expiry is missing, attempt renewal immediately.
+                // This also handles existing installations upgraded
+                // from the previous version.
+                var renewalTime = expiry?.AddDays(-7) ?? DateTime.UtcNow;
+
+                var delay = renewalTime - DateTime.UtcNow;
+
+                if (delay > TimeSpan.Zero)
+                {
+                    _logger.LogInformation(
+                        "Device token renewal scheduled at {RenewalTimeUtc}.",
+                        renewalTime);
+
+                    await Task.Delay(delay, ct);
+                }
+
+                var renewed = await TryRenewDeviceTokenAsync(ct);
+
+                if (!renewed)
+                {
+                    _logger.LogWarning(
+                        "Device token renewal failed. Retrying in 1 hour.");
+
+                    await Task.Delay(TimeSpan.FromHours(1), ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Device token renewal loop failed.");
+
+                await Task.Delay(TimeSpan.FromHours(1), ct);
+            }
+        }
+    }
+
+    private async Task<bool> TryRenewDeviceTokenAsync(CancellationToken ct)
+    {
+        var currentToken = _credentials.ReadDeviceAccessToken();
+
+        if (string.IsNullOrWhiteSpace(currentToken))
+        {
+            _logger.LogError(
+                "Cannot renew device token because no token is stored.");
+
+            return false;
+        }
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "api/monitoring/refresh-device-token");
+
+        request.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", currentToken);
+
+        using var response = await _http.SendAsync(request, ct);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogWarning(
+                "Device token renewal API returned HTTP {StatusCode}.",
+                (int)response.StatusCode);
+
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                _logger.LogError(
+                    "Device token renewal was rejected. " +
+                    "If the recovery period has passed, administrator re-enrollment is required.");
+            }
+
+            return false;
+        }
+
+        var responseBody = await response.Content.ReadAsStringAsync(ct);
+
+        var result = JsonSerializer.Deserialize<TokenRefreshResponse>(
+            responseBody,
+            JsonOpts);
+
+        if (result == null ||
+            string.IsNullOrWhiteSpace(result.DeviceAccessToken) ||
+            result.TokenExpiresAtUtc <= DateTime.UtcNow)
+        {
+            _logger.LogError(
+                "Device token renewal returned an invalid response.");
+
+            return false;
+        }
+
+        // Save the replacement token and its expiry.
+        _credentials.SaveDeviceAccessToken(
+            result.DeviceAccessToken,
+            result.TokenExpiresAtUtc);
+
+        _logger.LogInformation(
+            "Device access token renewed successfully. New expiry: {ExpiryUtc}",
+            result.TokenExpiresAtUtc);
+
+        return true;
+    }
+
+    private sealed class TokenRefreshResponse
+    {
+        public string DeviceAccessToken { get; set; } = string.Empty;
+
+        public DateTime TokenExpiresAtUtc { get; set; }
     }
 }

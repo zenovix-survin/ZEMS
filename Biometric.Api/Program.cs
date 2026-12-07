@@ -88,6 +88,7 @@ builder.Services.AddScoped<IMonitoringService, MonitoringService>();
 
 // Background Worker to automatically process daily attendance after shifts end
 builder.Services.AddHostedService<BiometricSystem.Biometric.Worker.DailyAttendanceWorker>();
+builder.Services.AddHostedService<MonitoringDataRetentionService>();
 
 var app = builder.Build();
 
