@@ -25,6 +25,7 @@ public sealed class CredentialStore
     private const string EnrollmentTokenTarget = "BiometricAgent/EnrollmentToken";
     private const string DeviceAccessTokenTarget = "BiometricAgent/DeviceAccessToken";
     private const string ApiBaseUrlTarget = "BiometricAgent/ApiBaseUrl";
+    private const string DeviceTokenExpiryTarget ="BiometricAgent/DeviceAccessTokenExpiry";
 
     private readonly ILogger<CredentialStore> _logger;
 
@@ -71,26 +72,51 @@ public sealed class CredentialStore
 
     private string? ReadFromCredentialManager(string target)
     {
+        var filePath = GetSecureFilePath(target);
+
         try
         {
-            // Use CredentialManagement NuGet package when added.
-            // For now, fall back to a local encrypted file as placeholder.
-            var filePath = GetSecureFilePath(target);
-            if (!File.Exists(filePath)) return null;
-
             var encrypted = File.ReadAllBytes(filePath);
-            var plain = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null,
-                System.Security.Cryptography.DataProtectionScope.LocalMachine);
-            return Encoding.UTF8.GetString(plain);
+
+            var plain =
+                System.Security.Cryptography.ProtectedData.Unprotect(
+                    encrypted,
+                    null,
+                    System.Security.Cryptography.DataProtectionScope.LocalMachine);
+
+            try
+            {
+                return Encoding.UTF8.GetString(plain);
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations
+                    .ZeroMemory(plain);
+            }
+        }
+        catch (FileNotFoundException)
+        {
+            _logger.LogWarning(
+                "CredentialStore: credential file not found for {Target}",
+                target);
+
+            return null;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "CredentialStore: could not read {Target}", target);
+            using var identity =
+                System.Security.Principal.WindowsIdentity.GetCurrent();
+
+            _logger.LogWarning(
+                ex,
+                "CredentialStore: could not read {Target}. Windows identity: {Identity}. File: {FilePath}",
+                target,
+                identity.Name,
+                filePath);
+
             return null;
         }
     }
-
     private void WriteToCredentialManager(string target, string value)
     {
         try
@@ -132,4 +158,35 @@ public sealed class CredentialStore
 
     private static string GetSecureFilePath(string target) =>
         Path.Combine(GetSecureDirectory(), target.Replace("/", "_") + ".bin");
+
+
+    public DateTime? ReadDeviceAccessTokenExpiresAtUtc()
+    {
+        var value = ReadFromCredentialManager(DeviceTokenExpiryTarget);
+
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        if (DateTime.TryParse(
+            value,
+            null,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var expiry))
+        {
+            return expiry.ToUniversalTime();
+        }
+
+        return null;
+    }
+
+    public void SaveDeviceAccessToken(
+        string token,
+        DateTime expiresAtUtc)
+    {
+        WriteToCredentialManager(DeviceAccessTokenTarget, token);
+
+        WriteToCredentialManager(
+            DeviceTokenExpiryTarget,
+            expiresAtUtc.ToUniversalTime().ToString("O"));
+    }
 }

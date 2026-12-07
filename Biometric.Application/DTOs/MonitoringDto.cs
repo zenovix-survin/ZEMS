@@ -104,6 +104,17 @@
 
             public List<EmployeeActivityItemResultDto> Results { get; set; } = new();
         }
+        public class ReassignDeviceRequestDto //for device assignment to actual windows user
+        {
+            public int EmployeeId { get; set; }
+            public string WindowsUserName { get; set; } = string.Empty;
+        }
+
+        public class DeviceTokenRefreshResponseDto
+        {
+            public string DeviceAccessToken { get; set; } = string.Empty;
+            public DateTime TokenExpiresAtUtc { get; set; }
+        }
         public class EmployeeActivityResponseDto
         {
             public int Id { get; set; }

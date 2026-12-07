@@ -64,6 +64,28 @@ namespace BiometricSystem.Biometric.Api.Controllers
             return Ok(result);
         }
 
+        [AllowAnonymous]
+        [HttpPost("refresh-device-token")]
+        public async Task<IActionResult> RefreshDeviceToken()
+        {
+            var token = GetDeviceToken();
+
+            if (token == null)
+                return Unauthorized();
+
+            var result = await _monitoringService.RefreshDeviceTokenAsync(token);
+
+            if (result == null)
+            {
+                return Unauthorized(new
+                {
+                    message = "Device token is invalid, expired beyond the recovery period, or device is inactive."
+                });
+            }
+
+            return Ok(result);
+        }
+
         // DEVICE HEARTBEAT
         [AllowAnonymous]
         [HttpPost("heartbeat")]
@@ -110,6 +132,31 @@ namespace BiometricSystem.Biometric.Api.Controllers
             return Ok(result);
         }
 
+        [Authorize(Roles = "Admin")]
+        [HttpPut("devices/{deviceId:int}/reassign")]
+        public async Task<IActionResult> ReassignDevice(
+    int deviceId,
+    [FromBody] ReassignDeviceRequestDto request)
+        {
+            if (deviceId <= 0)
+                return BadRequest(new { message = "Invalid device ID." });
+
+            var success = await _monitoringService.ReassignDeviceAsync(
+                deviceId,
+                request);
+
+            if (!success)
+                return NotFound(new
+                {
+                    message = "Active device or employee not found."
+                });
+
+            return Ok(new
+            {
+                message = "Device reassigned successfully."
+            });
+        }
+
         // ACTIVITY BATCh
         [AllowAnonymous]
         [HttpPost("activities")]
@@ -131,9 +178,37 @@ namespace BiometricSystem.Biometric.Api.Controllers
                 });
             }
 
+            var windowsUserName =  Request.Headers["X-Agent-Windows-User"].ToString();
+
+            if (string.IsNullOrWhiteSpace(windowsUserName))
+                return Unauthorized(new { message = "Windows user identity is missing." });
+
             var result = await _monitoringService.SaveActivitiesAsync(
                 token,
+                windowsUserName,
                 request);
+
+            if (result == null)
+                return Unauthorized(new
+                {
+                    message = "Invalid device or inactive employee mapping."
+                });
+
+            return Ok(result);
+        }
+
+
+        [AllowAnonymous]
+        [HttpGet("device-config")]
+        public async Task<IActionResult> GetDeviceConfig()
+        {
+            var token = GetDeviceToken();
+
+            if (token == null)
+                return Unauthorized();
+
+            var result =
+                await _monitoringService.GetDeviceMonitoringConfigAsync(token);
 
             if (result == null)
                 return Unauthorized(new
@@ -163,8 +238,12 @@ namespace BiometricSystem.Biometric.Api.Controllers
                 });
             }
 
+            var windowsUserName =  Request.Headers["X-Agent-Windows-User"].ToString();
+
+            if (string.IsNullOrWhiteSpace(windowsUserName))
+                return Unauthorized(new { message = "Windows user identity is missing." });
             var success = await _monitoringService.SaveScreenshotAsync(
-                token, request);
+                token, windowsUserName, request);
 
             if (!success)
             {

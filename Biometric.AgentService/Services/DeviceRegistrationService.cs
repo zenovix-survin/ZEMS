@@ -55,8 +55,7 @@ public sealed class DeviceRegistrationService
         var existingToken = _credentials.ReadDeviceAccessToken();
         if (!string.IsNullOrWhiteSpace(existingToken))
         {
-            // Recreate the non-secret ClientAgent configuration if necessary.
-            WriteSharedConfig();
+            await WriteSharedConfigAsync(existingToken);
 
             _logger.LogInformation(
                 "DeviceRegistration: device already registered.");
@@ -110,11 +109,11 @@ public sealed class DeviceRegistrationService
             }
 
             // Keep the device token exclusively in AgentService.
-            _credentials.SaveDeviceAccessToken(result.DeviceAccessToken);
+            _credentials.SaveDeviceAccessToken(result.DeviceAccessToken, result.TokenExpiresAtUtc);
             _credentials.SaveApiBaseUrl(_config.ApiBaseUrl);
 
             // Write only non-secret settings for ClientAgent.
-            WriteSharedConfig();
+            await WriteSharedConfigAsync(result.DeviceAccessToken);
 
             // Clear the one-time enrollment token after successful registration.
             _credentials.ClearEnrollmentToken();
@@ -136,26 +135,68 @@ public sealed class DeviceRegistrationService
     // Shared config (read by ClientAgent)
     // ─────────────────────────────────────────────────────────────────────────
 
-    private void WriteSharedConfig()
+    private async Task WriteSharedConfigAsync(string deviceToken)
     {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "api/monitoring/device-config");
+
+        request.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", deviceToken);
+
+        using var response = await _http.SendAsync(request);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogWarning(
+                "Could not fetch monitoring configuration. API returned {Status}. Existing configuration will be preserved.",
+                (int)response.StatusCode);
+
+            return;
+        }
+
+        var json = await response.Content.ReadAsStringAsync();
+
+        var settings = JsonSerializer.Deserialize<MonitoringConfigResponse>(
+            json,
+            new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+        if (settings == null)
+        {
+            _logger.LogWarning("Monitoring configuration response was invalid.");
+            return;
+        }
+
+        // Validate values before writing the shared configuration.
+        if (settings.ScreenshotIntervalSeconds < 0 ||
+            settings.ScreenshotJpegQuality is < 1 or > 100 ||
+            settings.ActivityPollIntervalSeconds < 1 ||
+            settings.MinIntervalDurationSeconds < 1 ||
+            settings.IdleThresholdSeconds < 1 ||
+            settings.ActivityUploadIntervalSeconds < 1 ||
+            settings.ActivityUploadBatchSize is < 1 or > 500)
+        {
+            _logger.LogWarning(
+                "Monitoring configuration contains invalid values. Existing configuration will be preserved.");
+            return;
+        }
+
         var config = new
         {
             pipeName = "ZemsAgentPipe",
-
-            screenshotIntervalSeconds = 300,
-            screenshotJpegQuality = 60,
-
-            activityPollIntervalSeconds = 3,
-            minIntervalDurationSeconds = 5,
-            idleThresholdSeconds = 60,
-
-            activityUploadIntervalSeconds = 60,
-            activityUploadBatchSize = 100,
-
+            screenshotIntervalSeconds = settings.ScreenshotIntervalSeconds,
+            screenshotJpegQuality = settings.ScreenshotJpegQuality,
+            activityPollIntervalSeconds = settings.ActivityPollIntervalSeconds,
+            minIntervalDurationSeconds = settings.MinIntervalDurationSeconds,
+            idleThresholdSeconds = settings.IdleThresholdSeconds,
+            activityUploadIntervalSeconds = settings.ActivityUploadIntervalSeconds,
+            activityUploadBatchSize = settings.ActivityUploadBatchSize,
             heartbeatIntervalSeconds = 60,
-
-            showTrayIcon = true,
-            showStartupNotification = true
+            showTrayIcon = settings.ShowTrayIcon,
+            showStartupNotification = settings.ShowStartupNotification
         };
 
         var directory = Path.GetDirectoryName(_config.SharedConfigPath)
@@ -164,7 +205,7 @@ public sealed class DeviceRegistrationService
 
         Directory.CreateDirectory(directory);
 
-        var json = JsonSerializer.Serialize(config, new JsonSerializerOptions
+        var output = JsonSerializer.Serialize(config, new JsonSerializerOptions
         {
             WriteIndented = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
@@ -172,7 +213,7 @@ public sealed class DeviceRegistrationService
 
         var tempPath = _config.SharedConfigPath + ".tmp";
 
-        File.WriteAllText(tempPath, json);
+        await File.WriteAllTextAsync(tempPath, output);
 
         File.Move(
             tempPath,
@@ -180,9 +221,22 @@ public sealed class DeviceRegistrationService
             overwrite: true);
 
         _logger.LogInformation(
-            "Non-secret ClientAgent configuration written to {Path}",
+            "Administrator monitoring configuration saved to {Path}.",
             _config.SharedConfigPath);
     }
+
+    private sealed class MonitoringConfigResponse
+    {
+        public int ScreenshotIntervalSeconds { get; set; } = 300;
+        public int ScreenshotJpegQuality { get; set; } = 60;
+        public int ActivityPollIntervalSeconds { get; set; } = 3;
+        public int MinIntervalDurationSeconds { get; set; } = 5;
+        public int IdleThresholdSeconds { get; set; } = 60;
+        public int ActivityUploadIntervalSeconds { get; set; } = 60;
+        public int ActivityUploadBatchSize { get; set; } = 100;
+        public bool ShowTrayIcon { get; set; } = true;
+        public bool ShowStartupNotification { get; set; } = true;
+    }   
 
     // ─────────────────────────────────────────────────────────────────────────
     // Machine info

@@ -137,11 +137,15 @@ public sealed class AgentPipeServer : BackgroundService
             throw new UnauthorizedAccessException(
                 "Requested API endpoint is not allowed.");
 
-        var token = _credentials.ReadDeviceAccessToken();
+        var token = WindowsIdentity.RunImpersonated(
+     SafeAccessTokenHandle.InvalidHandle,
+     () => _credentials.ReadDeviceAccessToken());
 
         if (string.IsNullOrWhiteSpace(token))
+        {
             throw new UnauthorizedAccessException(
-                "Device is not registered.");
+                "Device access token is unavailable to AgentService.");
+        }
 
         using var outgoing = new HttpRequestMessage(
             HttpMethod.Post,

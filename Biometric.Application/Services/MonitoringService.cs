@@ -137,6 +137,124 @@ namespace BiometricSystem.Biometric.Application.Services
             }
         }
 
+        public async Task<DeviceTokenRefreshResponseDto?> RefreshDeviceTokenAsync(
+          string deviceToken)
+        {
+            if (string.IsNullOrWhiteSpace(deviceToken))
+                return null;
+
+            var now = DateTime.UtcNow;
+            var minimumExpiry = now.AddDays(-7);
+            var oldTokenHash = HashTokenSha256(deviceToken);
+
+            // Find the active device whose current token matches.
+            // The 7-day grace period permits recovery after expiry.
+            var device = await _context.ComputerDevices
+                .AsNoTracking()
+                .FirstOrDefaultAsync(d =>
+                    d.IsActive &&
+                    d.DeviceAccessTokenHash == oldTokenHash &&
+                    d.DeviceAccessTokenExpiresAtUtc != null &&
+                    d.DeviceAccessTokenExpiresAtUtc >= minimumExpiry);
+
+            if (device == null)
+                return null;
+
+            // Device must still have an active employee assignment.
+            var hasActiveMapping = await _context.EmployeeComputerMappings
+                .AnyAsync(m =>
+                    m.ComputerDeviceId == device.Id &&
+                    m.IsActive &&
+                    m.Employee != null &&
+                    m.Employee.IsActive);
+
+            if (!hasActiveMapping)
+                return null;
+
+            var newToken = Convert.ToBase64String(
+                RandomNumberGenerator.GetBytes(48));
+
+            var newTokenHash = HashTokenSha256(newToken);
+            var newExpiry = now.AddDays(30);
+
+            // Atomic rotation: only the request holding the current token
+            // can successfully replace it.
+            var updated = await _context.ComputerDevices
+                .Where(d =>
+                    d.Id == device.Id &&
+                    d.IsActive &&
+                    d.DeviceAccessTokenHash == oldTokenHash &&
+                    d.DeviceAccessTokenExpiresAtUtc != null &&
+                    d.DeviceAccessTokenExpiresAtUtc >= minimumExpiry)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(d => d.DeviceAccessTokenHash, newTokenHash)
+                    .SetProperty(d => d.DeviceAccessTokenExpiresAtUtc, newExpiry));
+
+            if (updated != 1)
+                return null;
+
+            return new DeviceTokenRefreshResponseDto
+            {
+                DeviceAccessToken = newToken,
+                TokenExpiresAtUtc = newExpiry
+            };
+        }
+
+        public async Task<bool> ReassignDeviceAsync(int deviceId, ReassignDeviceRequestDto request)
+        {
+            if (deviceId <= 0 ||
+                request.EmployeeId <= 0 ||
+                string.IsNullOrWhiteSpace(request.WindowsUserName))
+                throw new ArgumentException("Valid device, employee and Windows username are required.");
+
+            var employee = await _context.Employees
+                .FirstOrDefaultAsync(e =>
+                    e.Id == request.EmployeeId && e.IsActive);
+
+            if (employee == null)
+                return false;
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
+
+            var device = await _context.ComputerDevices
+                .FirstOrDefaultAsync(d => d.Id == deviceId && d.IsActive);
+
+            if (device == null)
+                return false;
+
+            var activeMappings = await _context.EmployeeComputerMappings
+                .Where(m => m.ComputerDeviceId == deviceId && m.IsActive)
+                .ToListAsync();
+
+            var now = DateTime.UtcNow;
+
+            foreach (var mapping in activeMappings)
+            {
+                mapping.IsActive = false;
+                mapping.UnassignedAtUtc = now;
+            }
+
+            // Save deactivation first to satisfy the unique active-mapping index.
+            await _context.SaveChangesAsync();
+
+            var newMapping = new EmployeeComputerMapping
+            {
+                ComputerDeviceId = deviceId,
+                EmployeeId = employee.Id,
+                WindowsUserName = request.WindowsUserName.Trim(),
+                IsActive = true,
+                AssignedAtUtc = now
+            };
+
+            _context.EmployeeComputerMappings.Add(newMapping);
+
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return true;
+        }
+
         public async Task<ProductivityRuleDto?> UpdateProductivityRuleAsync(
                                                                    int id,ProductivityRuleDto request)
         {
@@ -205,7 +323,7 @@ namespace BiometricSystem.Biometric.Application.Services
 
 
         public async Task<bool> SaveScreenshotAsync(
-    string deviceToken,
+    string deviceToken, string windowsUserName,
     UploadScreenshotFormDto request)
         {
             var device = await GetAuthenticatedDeviceAsync(deviceToken);
@@ -227,6 +345,15 @@ namespace BiometricSystem.Biometric.Application.Services
             if (mapping == null)
             {
                 Console.WriteLine("SCREENSHOT ERROR: No active employee-computer mapping found.");
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(windowsUserName) ||
+        !string.Equals(
+        mapping.WindowsUserName.Trim(),
+        windowsUserName.Trim(),
+        StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("SCREENSHOT ERROR: Windows user does not match the assigned employee.");
                 return false;
             }
 
@@ -673,7 +800,7 @@ namespace BiometricSystem.Biometric.Application.Services
         // ------------------------------------------------
 
         public async Task<EmployeeActivityBatchResultDto?> SaveActivitiesAsync(
-     string deviceToken,
+     string deviceToken, string windowsUserName,
      EmployeeActivityBatchDto request)
         {
             var device = await GetAuthenticatedDeviceAsync(deviceToken);
@@ -691,6 +818,15 @@ namespace BiometricSystem.Biometric.Application.Services
 
             if (mapping == null)
                 return null;
+
+            if (string.IsNullOrWhiteSpace(windowsUserName) ||
+          !string.Equals(
+          mapping.WindowsUserName.Trim(),
+          windowsUserName.Trim(),
+          StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
 
             if (request?.Activities == null ||
                 request.Activities.Count == 0 ||
@@ -919,6 +1055,26 @@ namespace BiometricSystem.Biometric.Application.Services
                 RejectedCount = results.Count(x => x.Status == "Rejected"),
                 Results = results
             };
+        }
+
+        public async Task<MonitoringConfigDto?> GetDeviceMonitoringConfigAsync(string deviceToken)
+        {
+            var device = await GetAuthenticatedDeviceAsync(deviceToken);
+
+            if (device == null)
+                return null;
+
+            var hasActiveMapping = await _context.EmployeeComputerMappings
+                .AnyAsync(m =>
+                    m.ComputerDeviceId == device.Id &&
+                    m.IsActive &&
+                    m.Employee != null &&
+                    m.Employee.IsActive);
+
+            if (!hasActiveMapping)
+                return null;
+
+            return await GetMonitoringConfigAsync(device.Id);
         }
 
         private static string ClassifyActivity(EmployeeActivityLog activity, List<ProductivityRule> rules)
@@ -1539,12 +1695,16 @@ namespace BiometricSystem.Biometric.Application.Services
         public async Task<MonitoringConfigDto> GetMonitoringConfigAsync(int? deviceId)
         {
             // Try device-specific config first; fall back to global default.
-            var config = await _context.MonitoringConfigs
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c =>
-                    deviceId.HasValue
-                        ? c.ComputerDeviceId == deviceId
-                        : c.ComputerDeviceId == null);
+            var config = deviceId.HasValue
+         ? await _context.MonitoringConfigs
+         .AsNoTracking()
+         .FirstOrDefaultAsync(c => c.ComputerDeviceId == deviceId)
+         ?? await _context.MonitoringConfigs
+             .AsNoTracking()
+             .FirstOrDefaultAsync(c => c.ComputerDeviceId == null)
+         : await _context.MonitoringConfigs
+         .AsNoTracking()
+         .FirstOrDefaultAsync(c => c.ComputerDeviceId == null);
 
             if (config == null)
             {
