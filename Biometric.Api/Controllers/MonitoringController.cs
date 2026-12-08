@@ -115,19 +115,37 @@ namespace BiometricSystem.Biometric.Api.Controllers
         [AllowAnonymous]
         [HttpPost("client-status")]
         public async Task<IActionResult> ClientStatus(
-            [FromBody] ClientStatusDto request)
+     [FromBody] ClientStatusDto request)
         {
             var token = GetDeviceToken();
 
             if (token == null)
                 return Unauthorized();
 
-            var result = await _monitoringService.UpdateClientStatusAsync(
-                token,
-                request);
+            var windowsUserName =
+                Request.Headers["X-Agent-Windows-User"].ToString();
+
+            if (string.IsNullOrWhiteSpace(windowsUserName))
+            {
+                return Unauthorized(new
+                {
+                    message = "Windows user identity is missing."
+                });
+            }
+
+            var result =
+                await _monitoringService.UpdateClientStatusAsync(
+                    token,
+                    windowsUserName,
+                    request);
 
             if (result == null)
-                return Unauthorized(new { message = "Invalid or inactive device." });
+            {
+                return Unauthorized(new
+                {
+                    message = "Invalid device or Windows user identity."
+                });
+            }
 
             return Ok(result);
         }

@@ -13,7 +13,7 @@ namespace BiometricSystem.Biometric.Application.Interfaces
             ComputerHeartbeatDto request);
 
         Task<ClientStatusDto?> UpdateClientStatusAsync(
-            string deviceToken,
+            string deviceToken, string windowsUserName,
             ClientStatusDto request);
 
         Task<bool> ReassignDeviceAsync(int deviceId, ReassignDeviceRequestDto request);

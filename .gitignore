@@ -7,9 +7,6 @@
 *.user
 *.suo
 
-# Logs
-*.log
-
 # Local configuration and secrets
 appsettings.Development.json
 secrets.json
@@ -18,3 +15,18 @@ secrets.json
 BiometricAgent/
 publish/
 [Pp]ublish/
+/Biometric.Application/DTOs/TypingTestDto.cs
+
+# Employee monitoring data
+**/App_Data/EmployeeScreenshots/
+**/App_Data/
+
+# Local activity databases
+**/activity-queue.db*
+
+# Monitoring diagnostic logs
+**/Logs/
+*.log
+
+# Local monitoring backups
+**/QueueBackup-*/

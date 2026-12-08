@@ -169,13 +169,11 @@ public sealed class ActivityUploader
 
             if (!response.IsSuccessStatusCode)
             {
-                var responseBody =
-                    await response.Content.ReadAsStringAsync(ct);
-
                 _logger.LogWarning(
-                    "ActivityUploader: API returned {Status}. Response: {Body}",
-                    (int)response.StatusCode,
-                    responseBody);
+      "ActivityUploader: API returned HTTP {Status}. " +
+      "BatchSize={BatchSize}. Records remain pending.",
+      (int)response.StatusCode,
+      batch.Count);
 
                 return null;
             }

@@ -35,11 +35,20 @@ internal static class NativeMethods
     /// <summary>
     /// Returns the number of milliseconds since the last keyboard or mouse input.
     /// </summary>
-    internal static uint GetIdleMilliseconds()
+    internal static uint GetIdleMilliseconds()  //This prevents an unsuccessful Windows API call from producing a false, extremely large idle duration.
     {
-        var info = new LastInputInfo { cbSize = (uint)Marshal.SizeOf<LastInputInfo>() };
-        GetLastInputInfo(ref info);
-        return (uint)Environment.TickCount - info.dwTime;
+        var info = new LastInputInfo
+        {
+            cbSize = (uint)Marshal.SizeOf<LastInputInfo>()
+        };
+
+        if (!GetLastInputInfo(ref info))
+        {
+            return 0;
+        }
+
+        return unchecked(
+            (uint)Environment.TickCount - info.dwTime);
     }
 
     // ── Virtual desktop / session ───────────────────────────────────────────

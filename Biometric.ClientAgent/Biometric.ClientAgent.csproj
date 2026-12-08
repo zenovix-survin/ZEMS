@@ -22,5 +22,13 @@
 		  
 
 		  <PackageReference Include="CredentialManagement" Version="1.0.2" />
+
+		  
+
+		  <PackageReference Include="Serilog.Extensions.Logging" Version="11.0.1" />
+
+		  
+
+		  <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
 	  </ItemGroup>
 </Project>

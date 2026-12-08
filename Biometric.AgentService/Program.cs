@@ -1,8 +1,38 @@
 using Biometric.AgentService;
 using Biometric.AgentService.Configuration;
 using Biometric.AgentService.Services;
+using Serilog;
 
 var builder = Host.CreateApplicationBuilder(args);
+
+var logDirectory = Path.Combine(
+    Environment.GetFolderPath(
+        Environment.SpecialFolder.CommonApplicationData),
+    "BiometricAgent","Logs","AgentService");
+
+Directory.CreateDirectory(logDirectory);
+
+var fileLogger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .MinimumLevel.Override(
+        "Microsoft",
+        Serilog.Events.LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .WriteTo.File(
+        Path.Combine(logDirectory, "agent-service-.log"),
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 14,
+        fileSizeLimitBytes: 10 * 1024 * 1024,
+        rollOnFileSizeLimit: true,
+        outputTemplate:
+            "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} " +
+            "[{Level:u3}] [{SourceContext}] " +
+            "{Message:lj}{NewLine}{Exception}")
+    .CreateLogger();
+
+builder.Logging.AddSerilog(
+    fileLogger,
+    dispose: true);
 
 // ── Windows Service hosting ────────────────────────────────────────────────
 builder.Services.AddWindowsService(options =>

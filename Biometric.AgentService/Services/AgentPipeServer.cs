@@ -16,7 +16,9 @@ public sealed class AgentPipeServer : BackgroundService
     public const string PipeName = "ZemsAgentPipe";
 
     private const int MaxMessageSize = 12 * 1024 * 1024;
+    private const int MaxConcurrentConnections = 4; //Four concurrent connections are available
 
+    private static readonly TimeSpan ConnectionTimeout =TimeSpan.FromSeconds(45); //The 45-second time prevents an incomplete request from occupying connection indefinitely.
     private readonly AgentServiceConfig _config;
     private readonly CredentialStore _credentials;
     private readonly HttpClient _http;
@@ -37,11 +39,28 @@ public sealed class AgentPipeServer : BackgroundService
         _logger = logger;
     }
 
-    protected override async Task ExecuteAsync(
-        CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("Agent Named Pipe server starting.");
+        _logger.LogInformation(
+            "Agent Named Pipe server starting. MaxConnections={MaxConnections}",
+            MaxConcurrentConnections);
 
+        var workers = Enumerable
+            .Range(0, MaxConcurrentConnections)
+            .Select(workerId =>
+                RunPipeWorkerAsync(workerId, stoppingToken))
+            .ToArray();
+
+        await Task.WhenAll(workers);
+
+        _logger.LogInformation(
+            "Agent Named Pipe server stopped.");
+    }
+
+    private async Task RunPipeWorkerAsync(
+    int workerId,
+    CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -50,20 +69,45 @@ public sealed class AgentPipeServer : BackgroundService
 
                 await pipe.WaitForConnectionAsync(stoppingToken);
 
-                await HandleConnectionAsync(pipe, stoppingToken);
+                using var connectionCts =
+                    CancellationTokenSource
+                        .CreateLinkedTokenSource(stoppingToken);
+
+                connectionCts.CancelAfter(ConnectionTimeout);
+
+                await HandleConnectionAsync(
+                    pipe,
+                    connectionCts.Token);
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
             {
                 break;
             }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    "AgentPipe worker {WorkerId}: request timed out.",
+                    workerId);
+            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Agent Pipe server error.");
+                _logger.LogWarning(
+                    ex,
+                    "AgentPipe worker {WorkerId}: request failed.",
+                    workerId);
 
-                await Task.Delay(
-                    TimeSpan.FromSeconds(2),
-                    stoppingToken);
+                try
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(2),
+                        stoppingToken);
+                }
+                catch (OperationCanceledException)
+                    when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
     }
@@ -92,14 +136,14 @@ public sealed class AgentPipeServer : BackgroundService
             AccessControlType.Allow));
 
         return NamedPipeServerStreamAcl.Create(
-            PipeName,
-            PipeDirection.InOut,
-            1,
-            PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous,
-            8192,
-            8192,
-            security);
+     PipeName,
+     PipeDirection.InOut,
+     MaxConcurrentConnections,
+     PipeTransmissionMode.Byte,
+     PipeOptions.Asynchronous,
+     8192,
+     8192,
+     security);
     }
 
     private async Task HandleConnectionAsync(
@@ -180,6 +224,11 @@ public sealed class AgentPipeServer : BackgroundService
 
         var responseBody =
             await response.Content.ReadAsByteArrayAsync(ct);
+        _logger.LogInformation(
+        "AgentPipe: Endpoint={Endpoint}, WindowsUser={WindowsUser}, HTTP={StatusCode}",
+         request.PathAndQuery,
+         windowsUser,
+         (int)response.StatusCode);
 
         var pipeResponse = new PipeResponse
         {
