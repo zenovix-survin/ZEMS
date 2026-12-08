@@ -27,6 +27,10 @@ public sealed class ActivityCollector : IDisposable
     private ActiveInterval? _current;
     private bool _disposed;
 
+    private DateTime? _lastObservationUtc;
+    private DateTime? _lastCompletedEndUtc;
+    private uint _lastIdleMilliseconds;
+
     public ActivityCollector(
         ClientAgentConfig config,
         ActivityQueueStore sharedQueue,
@@ -62,7 +66,10 @@ public sealed class ActivityCollector : IDisposable
         }
 
         // Flush the last open interval when shutting down.
-        CloseCurrentInterval(DateTime.UtcNow);
+        if (_current != null)
+        {
+            CloseCurrentInterval(_current.LastSeenAtUtc);
+        }
         _logger.LogInformation("ActivityCollector stopped.");
     }
 
@@ -73,6 +80,7 @@ public sealed class ActivityCollector : IDisposable
     private WindowObservation SampleForegroundWindow()
     {
         var idleMs = NativeMethods.GetIdleMilliseconds();
+        _lastIdleMilliseconds = idleMs;
         var isIdle = idleMs >= (uint)(_config.IdleThresholdSeconds * 1000);
 
         if (isIdle)
@@ -94,7 +102,7 @@ public sealed class ActivityCollector : IDisposable
             {
                 ProcessName = string.Empty,
                 WindowTitle = string.Empty,
-                IsIdle = false,
+                IsIdle = true,
                 ObservedAtUtc = DateTime.UtcNow
             };
         }
@@ -120,21 +128,41 @@ public sealed class ActivityCollector : IDisposable
         // Use browser extension data only when it is recent and the foreground
         // process matches the browser that reported the active tab.
         string? websiteUrl = null;
-        var browserState = BrowserActivityState.GetSnapshot();
-        var browserProcess = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase);
-        var stateIsFresh = browserState.ObservedAtUtc != default
-            && (DateTime.UtcNow - browserState.ObservedAtUtc).TotalSeconds <= 60;
-        var browserMatches = string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(browserState.Browser, "Google Chrome", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(browserState.Browser, "Microsoft Edge", StringComparison.OrdinalIgnoreCase);
 
-        if (browserProcess && browserMatches && browserState.Focused && stateIsFresh)
+        var browserProcess =
+            string.Equals(
+                processName,
+                "chrome",
+                StringComparison.OrdinalIgnoreCase)
+            ||
+            string.Equals(
+                processName,
+                "msedge",
+                StringComparison.OrdinalIgnoreCase);
+
+        if (browserProcess)
         {
-            websiteUrl = browserState.Url;
-            if (!string.IsNullOrWhiteSpace(browserState.Title))
-                windowTitle = browserState.Title!;
+            var browserState =
+                BrowserActivityState.GetSnapshot(processName);
+
+            var ageSeconds =
+                (DateTime.UtcNow - browserState.ObservedAtUtc)
+                .TotalSeconds;
+
+            var stateIsFresh =
+                browserState.ObservedAtUtc != default &&
+                ageSeconds >= -5 &&
+                ageSeconds <= 60;
+
+            if (browserState.Focused && stateIsFresh)
+            {
+                websiteUrl = browserState.Url;
+
+                if (!string.IsNullOrWhiteSpace(browserState.Title))
+                {
+                    windowTitle = browserState.Title;
+                }
+            }
         }
 
         return new WindowObservation
@@ -155,22 +183,82 @@ public sealed class ActivityCollector : IDisposable
     {
         var now = obs.ObservedAtUtc;
 
+        var maximumGapSeconds = Math.Max(
+            10,
+            _config.ActivityPollIntervalSeconds * 3);
+
+        // Do not attribute unobserved time to the previous app.
+        if (_lastObservationUtc.HasValue)
+        {
+            var gap =
+                (now - _lastObservationUtc.Value).TotalSeconds;
+
+            if (gap < 0 || gap > maximumGapSeconds)
+            {
+                if (_current != null)
+                {
+                    CloseCurrentInterval(
+                        _current.LastSeenAtUtc);
+                }
+
+                _logger.LogInformation(
+                    "ActivityCollector: observation gap detected ({Gap}s).",
+                    gap);
+            }
+        }
+
+        _lastObservationUtc = now;
+
         if (_current == null)
         {
-            // First observation — open a new interval.
             _current = OpenInterval(obs, now);
+            return;
+        }
+
+        // Active -> Idle transition.
+        if (!_current.IsIdle && obs.IsIdle)
+        {
+            var idleStartedAt = now;
+
+            if (_lastIdleMilliseconds >=
+                (uint)(_config.IdleThresholdSeconds * 1000))
+            {
+                idleStartedAt = now.AddMilliseconds(
+                    -(double)_lastIdleMilliseconds);
+            }
+
+            // Prevent negative durations or overlap.
+            if (idleStartedAt < _current.StartedAtUtc)
+            {
+                idleStartedAt = _current.StartedAtUtc;
+            }
+
+            if (_lastCompletedEndUtc.HasValue &&
+                idleStartedAt < _lastCompletedEndUtc.Value)
+            {
+                idleStartedAt = _lastCompletedEndUtc.Value;
+            }
+
+            if (idleStartedAt > now)
+            {
+                idleStartedAt = now;
+            }
+
+            CloseCurrentInterval(idleStartedAt);
+
+            _current = OpenInterval(obs, idleStartedAt);
+            _current.LastSeenAtUtc = now;
+
             return;
         }
 
         if (_current.HasChanged(obs))
         {
-            // Activity changed — close the old interval and open a new one.
             CloseCurrentInterval(now);
             _current = OpenInterval(obs, now);
         }
         else
         {
-            // Same activity continues.
             _current.LastSeenAtUtc = now;
         }
     }
@@ -191,7 +279,11 @@ public sealed class ActivityCollector : IDisposable
     private void CloseCurrentInterval(DateTime endUtc)
     {
         if (_current == null) return;
-
+        if (endUtc < _current.StartedAtUtc)
+        {
+            _current = null;
+            return;
+        }
         var duration = (int)(endUtc - _current.StartedAtUtc).TotalSeconds;
 
         if (duration >= _config.MinIntervalDurationSeconds)
@@ -219,7 +311,7 @@ public sealed class ActivityCollector : IDisposable
                 interval.ApplicationName ?? interval.WebsiteUrl ?? "Idle",
                 interval.DurationSeconds);
         }
-
+        _lastCompletedEndUtc = endUtc;
         _current = null;
     }
 

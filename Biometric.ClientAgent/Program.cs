@@ -1,6 +1,7 @@
 using Biometric.ClientAgent.Models;
 using Biometric.ClientAgent.Services;
 using Microsoft.Extensions.Logging;
+using Serilog;
 using System.Runtime.InteropServices;
 
 namespace Biometric.ClientAgent;
@@ -46,12 +47,45 @@ internal static class Program
             return;
         }
 
-        using var loggerFactory = LoggerFactory.Create(builder =>
-        {
-            builder.SetMinimumLevel(LogLevel.Information);
-            builder.AddConsole();
-            builder.AddEventLog(settings => settings.SourceName = "BiometricClientAgent");
-        });
+        var logDirectory = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData),
+            "BiometricAgent",
+            "Logs",
+            "ClientAgent");
+
+        Directory.CreateDirectory(logDirectory);
+
+        using var fileLogger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .Enrich.FromLogContext()
+            .WriteTo.File(
+                Path.Combine(logDirectory, "client-agent-.log"),
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: 14,
+                fileSizeLimitBytes: 10 * 1024 * 1024,
+                rollOnFileSizeLimit: true,
+                outputTemplate:
+                    "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} " +
+                    "[{Level:u3}] [{SourceContext}] " +
+                    "{Message:lj}{NewLine}{Exception}")
+            .CreateLogger();
+
+        using var loggerFactory =
+            Microsoft.Extensions.Logging.LoggerFactory.Create(builder =>
+            {
+                builder.SetMinimumLevel(LogLevel.Information);
+
+                builder.AddConsole();
+
+                builder.AddEventLog(settings =>
+                    settings.SourceName = "BiometricClientAgent");
+
+                builder.AddSerilog(
+                    fileLogger,
+                    dispose: false);
+            });
+
         var logger = loggerFactory.CreateLogger("Program");
 
         using var http = new HttpClient(new AgentPipeHttpHandler())

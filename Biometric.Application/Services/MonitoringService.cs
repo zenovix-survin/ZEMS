@@ -10,10 +10,13 @@ namespace BiometricSystem.Biometric.Application.Services
     public class MonitoringService : IMonitoringService
     {
         private readonly AppDbContext _context;
+        private readonly ILogger<MonitoringService> _logger;
 
-        public MonitoringService(AppDbContext context)
+
+        public MonitoringService(AppDbContext context, ILogger<MonitoringService> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         // ------------------------------------------------
@@ -347,13 +350,19 @@ namespace BiometricSystem.Biometric.Application.Services
                 Console.WriteLine("SCREENSHOT ERROR: No active employee-computer mapping found.");
                 return false;
             }
-            if (string.IsNullOrWhiteSpace(windowsUserName) ||
-        !string.Equals(
-        mapping.WindowsUserName.Trim(),
-        windowsUserName.Trim(),
-        StringComparison.OrdinalIgnoreCase))
+
+            if (!WindowsIdentityMatcher.IsMatch(
+               mapping.WindowsUserName,
+               windowsUserName,
+               device.MachineName))
             {
-                Console.WriteLine("SCREENSHOT ERROR: Windows user does not match the assigned employee.");
+                _logger.LogWarning(
+                    "Screenshot upload refused. Device={DeviceId}, " +
+                    "PresentedUser={PresentedUser}, RegisteredUser={RegisteredUser}",
+                    device.Id,
+                    windowsUserName,
+                    mapping.WindowsUserName);
+
                 return false;
             }
 
@@ -377,6 +386,36 @@ namespace BiometricSystem.Biometric.Application.Services
                 Console.WriteLine("SCREENSHOT ERROR: Timestamp is in the future / older than 7 days.");
                 return false;
             }
+
+            var screenshotMappings =
+    await _context.EmployeeComputerMappings
+        .AsNoTracking()
+        .Where(m => m.ComputerDeviceId == device.Id)
+        .ToListAsync();
+
+            var screenshotOwners = screenshotMappings
+                .Where(m =>
+                    request.CapturedAtUtc >= m.AssignedAtUtc &&
+                    (m.UnassignedAtUtc == null ||
+                     request.CapturedAtUtc < m.UnassignedAtUtc.Value) &&
+                    WindowsIdentityMatcher.IsMatch(
+                        m.WindowsUserName,
+                        windowsUserName,
+                        device.MachineName))
+                .Take(2)
+                .ToList();
+
+            if (screenshotOwners.Count != 1)
+            {
+                _logger.LogWarning(
+                    "Screenshot refused for device {DeviceId}: " +
+                    "No unique matching historical employee assignment.",
+                    device.Id);
+
+                return false;
+            }
+
+            var screenshotOwner = screenshotOwners[0];
 
             // Validate image content type
             var contentType = request.File.ContentType?.ToLowerInvariant();
@@ -427,7 +466,7 @@ namespace BiometricSystem.Biometric.Application.Services
                 $"{request.CapturedAtUtc:HH-mm-ss}_{Guid.NewGuid():N}{extension}";
 
             var relativeKey = Path.Combine(
-                mapping.EmployeeId.ToString(),
+              screenshotOwner.EmployeeId.ToString(),
                 request.CapturedAtUtc.ToString("yyyy-MM-dd"),
                 fileName);
 
@@ -461,7 +500,7 @@ namespace BiometricSystem.Biometric.Application.Services
                 // Save screenshot metadata
                 var screenshot = new EmployeeScreenshot
                 {
-                    EmployeeId = mapping.EmployeeId,
+                    EmployeeId = screenshotOwner.EmployeeId,
                     ComputerDeviceId = device.Id,
                     CapturedAtUtc = request.CapturedAtUtc,
                     StorageKey = relativeKey.Replace('\\', '/'),
@@ -488,8 +527,7 @@ namespace BiometricSystem.Biometric.Application.Services
         public async Task<List<EmployeeScreenshotResponseDto>>
     GetEmployeeScreenshotsAsync(int employeeId, DateTime date)
         {
-            var startDate = date.Date;
-            var endDate = startDate.AddDays(1);
+            var (startDate, endDate) = MonitoringDateHelper.GetUtcDayRange(date);
 
             return await _context.EmployeeScreenshots
                 .AsNoTracking()
@@ -750,7 +788,10 @@ namespace BiometricSystem.Biometric.Application.Services
         // CLIENT AGENT STATUS
         // ------------------------------------------------
 
-        public async Task<ClientStatusDto?> UpdateClientStatusAsync(string deviceToken,ClientStatusDto request)
+        public async Task<ClientStatusDto?> UpdateClientStatusAsync(
+     string deviceToken,
+     string windowsUserName,
+     ClientStatusDto request)
         {
             var device = await GetAuthenticatedDeviceAsync(deviceToken);
 
@@ -767,21 +808,29 @@ namespace BiometricSystem.Biometric.Application.Services
             if (mapping == null)
                 return null;
 
-            // Verify interactive Windows user
+            // Validate the identity provided by AgentService.
+            // Never trust the username supplied in the JSON body.
+            if (!WindowsIdentityMatcher.IsMatch(
+                    mapping.WindowsUserName,
+                    windowsUserName,
+                    device.MachineName))
+            {
+                _logger.LogWarning(
+                    "Client status refused. Device={DeviceId}, " +
+                    "PresentedUser={PresentedUser}, RegisteredUser={RegisteredUser}",
+                    device.Id,
+                    windowsUserName,
+                    mapping.WindowsUserName);
+
+                return null;
+            }
+
             if (request.IsClientAgentRunning)
             {
-                if (string.IsNullOrWhiteSpace(request.WindowsUserName) ||
-                    !string.Equals(
-                        mapping.WindowsUserName.Trim(),
-                        request.WindowsUserName.Trim(),
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    return null;
-                }
-
                 device.LastClientHeartbeatUtc = DateTime.UtcNow;
 
-                device.ClientAgentVersion = request.ClientAgentVersion;
+                device.ClientAgentVersion =
+                    request.ClientAgentVersion;
             }
 
             await _context.SaveChangesAsync();
@@ -819,12 +868,15 @@ namespace BiometricSystem.Biometric.Application.Services
             if (mapping == null)
                 return null;
 
-            if (string.IsNullOrWhiteSpace(windowsUserName) ||
-          !string.Equals(
-          mapping.WindowsUserName.Trim(),
-          windowsUserName.Trim(),
-          StringComparison.OrdinalIgnoreCase))
+            if (!WindowsIdentityMatcher.IsMatch(mapping.WindowsUserName,windowsUserName, device.MachineName))
             {
+                _logger.LogWarning(
+                    "Activity upload refused. Device={DeviceId}, " +
+                    "PresentedUser={PresentedUser}, RegisteredUser={RegisteredUser}",
+                    device.Id,
+                    windowsUserName,
+                    mapping.WindowsUserName);
+
                 return null;
             }
 
@@ -839,6 +891,11 @@ namespace BiometricSystem.Biometric.Application.Services
             var now = DateTime.UtcNow;
             var minimumAllowedTime = now.AddDays(-7);
             var maximumAllowedTime = now.AddMinutes(5);
+
+            var deviceMappings = await _context.EmployeeComputerMappings
+            .AsNoTracking()
+            .Where(m => m.ComputerDeviceId == device.Id)
+            .ToListAsync();
 
             var results = new List<EmployeeActivityItemResultDto>();
             var activitiesToSave = new List<EmployeeActivityLog>();
@@ -937,6 +994,27 @@ namespace BiometricSystem.Biometric.Application.Services
                     continue;
                 }
 
+                var matchingOwners = deviceMappings
+                .Where(m =>
+                   startedAtUtc >= m.AssignedAtUtc &&
+                   (m.UnassignedAtUtc == null ||
+                 endedAtUtc <= m.UnassignedAtUtc.Value) &&
+               WindowsIdentityMatcher.IsMatch(m.WindowsUserName,windowsUserName,device.MachineName))
+            .Take(2)
+            .ToList();
+
+                if (matchingOwners.Count != 1)
+                {
+                    result.Status = "Rejected";
+                    result.ErrorMessage =
+                        "No unique matching employee assignment existed " +
+                        "for this activity interval.";
+
+                    continue;
+                }
+
+                var owner = matchingOwners[0];
+
                 if (canonicalType == "WebsiteVisit" &&
                     string.IsNullOrWhiteSpace(activity.WebsiteUrl))
                 {
@@ -945,17 +1023,12 @@ namespace BiometricSystem.Biometric.Application.Services
                     continue;
                 }
 
-                if (activity.ApplicationName?.Length > 255 ||
-                    activity.WindowTitle?.Length > 1000 ||
-                    activity.WebsiteUrl?.Length > 2048)
-                {
-                    result.Status = "Rejected";
-                    result.ErrorMessage = "One or more activity fields exceed the allowed length.";
-                    continue;
-                }
+
 
                 // Preserve intervals even if Windows could not identify the process.
-                var applicationName = activity.ApplicationName?.Trim();
+                var applicationName = LimitText(activity.ApplicationName, 255);
+                var windowTitle = LimitText(activity.WindowTitle, 1000);
+                var websiteUrl = LimitText(activity.WebsiteUrl, 2048);
 
                 if (canonicalType == "ApplicationUsage" &&
                     string.IsNullOrWhiteSpace(applicationName))
@@ -966,12 +1039,12 @@ namespace BiometricSystem.Biometric.Application.Services
                 activitiesToSave.Add(new EmployeeActivityLog
                 {
                     ClientEventId = activity.ClientEventId,
-                    EmployeeId = mapping.EmployeeId,
+                    EmployeeId = owner.EmployeeId,
                     ComputerDeviceId = device.Id,
                     ActivityType = canonicalType,
                     ApplicationName = applicationName,
-                    WindowTitle = activity.WindowTitle?.Trim(),
-                    WebsiteUrl = activity.WebsiteUrl?.Trim(),
+                    WindowTitle = windowTitle,
+                    WebsiteUrl = websiteUrl,
                     StartedAtUtc = startedAtUtc,
                     EndedAtUtc = endedAtUtc,
                     DurationSeconds = Math.Max(
@@ -1117,6 +1190,24 @@ namespace BiometricSystem.Biometric.Application.Services
             }
 
             return "Unclassified";
+        }
+
+        private static string? LimitText(string? value, int maxLength)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+
+            value = value.Trim();
+
+            if (value.Length <= maxLength)
+                return value;
+
+            var length = maxLength;
+
+            if (char.IsHighSurrogate(value[length - 1]))
+                length--;
+
+            return value[..length];
         }
 
         private static bool WebsiteMatches(string websiteUrl,string ruleValue)
@@ -1501,14 +1592,14 @@ namespace BiometricSystem.Biometric.Application.Services
             var endUtc = startUtc.AddDays(1);
 
             var logs = await _context.EmployeeActivityLogs
-                .AsNoTracking()
-                .Where(x =>
-                    x.EmployeeId == employeeId &&
-                    x.StartedAtUtc >= startUtc &&
-                    x.StartedAtUtc < endUtc &&
-                    x.EndedAtUtc != null &&
-                    !string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase))
-                .ToListAsync();
+       .AsNoTracking()
+       .Where(x =>
+           x.EmployeeId == employeeId &&
+           x.StartedAtUtc >= startUtc &&
+           x.StartedAtUtc < endUtc &&
+           x.EndedAtUtc != null &&
+           x.ActivityType != "Idle")
+       .ToListAsync();
 
             var apps = logs
                 .Where(x => !string.IsNullOrWhiteSpace(x.ApplicationName))
