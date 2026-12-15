@@ -71,6 +71,7 @@ builder.Services.AddSingleton(sp =>
         Microsoft.Extensions.Options.IOptions<AgentServiceConfig>>().Value);
 
 builder.Services.AddHostedService<AgentPipeServer>();
+builder.Services.AddHostedService<LiveScreenConnectionService>();
 
 // ── Service registrations ──────────────────────────────────────────────────
 builder.Services.AddSingleton<CredentialStore>();
