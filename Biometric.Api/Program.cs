@@ -1,4 +1,6 @@
-using System.Text;
+using BiometricSystem.Biometric.Api.Configuration;
+using BiometricSystem.Biometric.Api.Hubs;
+using BiometricSystem.Biometric.Api.Services;
 using BiometricSystem.Biometric.Application.Data;
 using BiometricSystem.Biometric.Application.Interfaces;
 using BiometricSystem.Biometric.Application.Services;
@@ -7,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,8 +26,28 @@ builder.Services.AddCors(options =>
                 "https://localhost:5173"
             )
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .AllowCredentials();
     });
+});
+
+// signal R
+builder.Services.AddControllers();
+
+builder.Services.AddSignalR(options =>
+{
+    options.EnableDetailedErrors = false;
+
+    options.MaximumReceiveMessageSize =
+        32 * 1024;
+
+    options.KeepAliveInterval =
+        TimeSpan.FromSeconds(15);
+
+    options.ClientTimeoutInterval =
+        TimeSpan.FromSeconds(30);
+
+    options.MaximumParallelInvocationsPerClient = 1;
 });
 
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -70,6 +93,26 @@ builder.Services.AddAuthentication(options =>
         ValidAudience = jwtAudience,
         IssuerSigningKey = new SymmetricSecurityKey(jwtKeyBytes)
     };
+
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken =
+                context.Request.Query["access_token"];
+
+            var path =
+                context.HttpContext.Request.Path;
+
+            if (!string.IsNullOrEmpty(accessToken) &&
+                path.StartsWithSegments("/hubs/live-screen"))
+            {
+                context.Token = accessToken;
+            }
+
+            return Task.CompletedTask;
+        }
+    };
 });
 
 builder.Services.AddAuthorization();
@@ -90,6 +133,16 @@ builder.Services.AddScoped<IMonitoringService, MonitoringService>();
 builder.Services.AddHostedService<BiometricSystem.Biometric.Worker.DailyAttendanceWorker>();
 builder.Services.AddHostedService<MonitoringDataRetentionService>();
 
+builder.Services.Configure<LiveScreenOptions>(
+    builder.Configuration.GetSection("LiveScreen"));
+
+builder.Services.AddSingleton<LiveScreenSessionRegistry>();
+builder.Services.AddSingleton<DeviceConnectionRegistry>();
+builder.Services.AddScoped<LiveScreenAvailabilityService>();
+builder.Services.AddScoped<DeviceAuthenticationService>();
+
+builder.Services.AddHostedService<LiveScreenSessionCleanupService>();
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -106,5 +159,14 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+app.MapHub<LiveScreenHub>("/hubs/live-screen",
+    options =>
+    {
+        options.CloseOnAuthenticationExpiration = true;
+    })
+    .RequireAuthorization();
+
+app.MapHub<DeviceConnectionHub>("/hubs/device-connection");
 
 app.Run();
