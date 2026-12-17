@@ -44,34 +44,44 @@ public sealed class LiveScreenDeviceController : ControllerBase
 
     [HttpPost("pending")]
     public async Task<IActionResult> GetPendingRequest(
-        CancellationToken ct)
+      CancellationToken ct)
     {
-        var identity = await ResolveIdentityAsync(ct);
-
-        if (identity == null)
-            return Unauthorized();
-
-        if (!_options.EnableSessionRequests ||
-            !_connections.IsConnected(identity.DeviceId))
+        try
         {
-            return NoContent();
+            var identity = await ResolveIdentityAsync(ct);
+
+            if (identity == null)
+                return Unauthorized();
+
+            if (!_options.EnableSessionRequests ||
+                !_connections.IsConnected(identity.DeviceId))
+            {
+                return NoContent();
+            }
+
+            var session = _sessions.GetDevicePendingRequest(
+                identity.DeviceId,
+                identity.EmployeeId);
+
+            if (session == null)
+                return NoContent();
+
+            return Ok(new
+            {
+                session.SessionId,
+                session.EmployeeId,
+                session.MonitorIndex,
+                session.FramesPerSecond,
+                session.ExpiresAtUtc
+            });
         }
-
-        var session = _sessions.GetDevicePendingRequest(
-            identity.DeviceId,
-            identity.EmployeeId);
-
-        if (session == null)
-            return NoContent();
-
-        return Ok(new
+        catch (OperationCanceledException)
+            when (HttpContext.RequestAborted.IsCancellationRequested)
         {
-            session.SessionId,
-            session.EmployeeId,
-            session.MonitorIndex,
-            session.FramesPerSecond,
-            session.ExpiresAtUtc
-        });
+            // The requesting client disconnected or canceled
+            // the HTTP request. No further response is required.
+            return new EmptyResult();
+        }
     }
 
     [HttpPost("stop")]
