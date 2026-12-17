@@ -107,6 +107,14 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         using var trayForm = new TrayForm(config, cts, logger);
 
+        using var liveScreenRequestMonitor =
+    new LiveScreenRequestMonitor(
+        http,
+        loggerFactory.CreateLogger<LiveScreenRequestMonitor>(),
+        cts.Token);
+
+        liveScreenRequestMonitor.Start();
+
         if (config.ShowStartupNotification) trayForm.ShowStartupNotification();
         Application.Run();
 

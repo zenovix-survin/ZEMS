@@ -94,65 +94,113 @@ public sealed class Worker : BackgroundService
     // Machine-level heartbeat
     // ─────────────────────────────────────────────────────────────────────────
 
-    private async Task RunHeartbeatLoopAsync(CancellationToken ct)
+    private async Task RunHeartbeatLoopAsync(
+       CancellationToken ct)
     {
-        _logger.LogInformation(
-            "Heartbeat loop started. Interval={Interval}s",
+        var interval = TimeSpan.FromSeconds(
             _config.HeartbeatIntervalSeconds);
 
-        // Send initial heartbeat immediately.
-        await SendHeartbeatAsync(ct);
+        _logger.LogInformation(
+            "Heartbeat loop started. Interval={Interval}s",
+            interval.TotalSeconds);
 
-        using var timer = new PeriodicTimer(
-            TimeSpan.FromSeconds(_config.HeartbeatIntervalSeconds));
-
-        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct))
+        while (!ct.IsCancellationRequested)
         {
             try
             {
                 await SendHeartbeatAsync(ct);
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested)
+            {
+                // Actual service shutdown.
+                break;
+            }
+            catch (OperationCanceledException ex)
+            {
+                // Temporary HTTP timeout.
+                // Keep the heartbeat loop running.
+                _logger.LogWarning(
+                    ex,
+                    "Heartbeat request timed out. Will retry.");
+            }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "AgentService: heartbeat failed");
+                _logger.LogWarning(
+                    ex,
+                    "Heartbeat failed. Will retry.");
+            }
+
+            try
+            {
+                await Task.Delay(interval, ct);
+            }
+            catch (OperationCanceledException)
+                when (ct.IsCancellationRequested)
+            {
+                break;
             }
         }
+
+        _logger.LogInformation(
+            "Heartbeat loop stopped.");
     }
 
-    private async Task SendHeartbeatAsync(CancellationToken ct)
+    private async Task SendHeartbeatAsync(
+       CancellationToken ct)
     {
         var token = _credentials.ReadDeviceAccessToken();
-        if (string.IsNullOrWhiteSpace(token)) return;
 
-        try
+        if (string.IsNullOrWhiteSpace(token))
         {
-            var payload = new
-            {
-                agentVersion = ServiceVersion,
-                windowsUserName = Environment.UserName,
-                reportedAtUtc = DateTime.UtcNow
-            };
+            _logger.LogWarning(
+                "Heartbeat skipped: device token unavailable.");
 
-            var json = JsonSerializer.Serialize(payload, JsonOpts);
-            using var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-            _http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", token);
-
-            var response = await _http.PostAsync("api/monitoring/heartbeat", content, ct);
-
-            if (response.IsSuccessStatusCode)
-                _logger.LogDebug("Heartbeat sent successfully.");
-            else
-                _logger.LogWarning(
-                    "AgentService: heartbeat returned {Status}", (int)response.StatusCode);
+            return;
         }
-        catch (HttpRequestException ex)
+
+        var payload = new
         {
-            _logger.LogWarning(ex, "AgentService: heartbeat HTTP error");
+            agentVersion = ServiceVersion,
+            windowsUserName = Environment.UserName,
+            reportedAtUtc = DateTime.UtcNow
+        };
+
+        var json = JsonSerializer.Serialize(
+            payload,
+            JsonOpts);
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "api/monitoring/heartbeat");
+
+        request.Headers.Authorization =
+            new AuthenticationHeaderValue(
+                "Bearer",
+                token);
+
+        request.Content = new StringContent(
+            json,
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await _http.SendAsync(
+            request,
+            ct);
+
+        if (response.IsSuccessStatusCode)
+        {
+            _logger.LogInformation(
+                "Machine heartbeat sent successfully.");
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Machine heartbeat returned HTTP {StatusCode}",
+                (int)response.StatusCode);
         }
     }
+
     private async Task RunTokenRenewalLoopAsync(CancellationToken ct)
     {
         _logger.LogInformation("Device token renewal loop started.");

@@ -138,12 +138,37 @@ builder.Services.Configure<LiveScreenOptions>(
 
 builder.Services.AddSingleton<LiveScreenSessionRegistry>();
 builder.Services.AddSingleton<DeviceConnectionRegistry>();
+builder.Services.AddSingleton<MediaAuthorizationService>();
+
 builder.Services.AddScoped<LiveScreenAvailabilityService>();
 builder.Services.AddScoped<DeviceAuthenticationService>();
 
 builder.Services.AddHostedService<LiveScreenSessionCleanupService>();
 
 var app = builder.Build();
+
+var liveScreenOptions = app.Services
+    .GetRequiredService<
+        Microsoft.Extensions.Options.IOptions<LiveScreenOptions>>()
+    .Value;
+
+Console.WriteLine("========== LIVE SCREEN DIAGNOSTICS ==========");
+
+Console.WriteLine(
+    $"Environment: {app.Environment.EnvironmentName}");
+
+Console.WriteLine(
+    $"Raw Configuration: " +
+    app.Configuration["LiveScreen:EnableSessionRequests"]);
+
+Console.WriteLine(
+    $"EnableSessionRequests: {liveScreenOptions.EnableSessionRequests}");
+
+Console.WriteLine(
+    $"Enabled: {liveScreenOptions.Enabled}");
+
+Console.WriteLine("=============================================");
+
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

@@ -299,16 +299,24 @@ public sealed class AgentPipeServer : BackgroundService
         return (userName, sessionId);
     }
 
-    private static bool IsAllowedPath(string path)
+ private static bool IsAllowedPath(string path)
+{
+    return path.Split('?')[0]
+        .ToLowerInvariant() switch
     {
-        return path.Split('?')[0].ToLowerInvariant() switch
-        {
-            "/api/monitoring/activities" => true,
-            "/api/monitoring/screenshot" => true,
-            "/api/monitoring/client-status" => true,
-            _ => false
-        };
-    }
+        "/api/monitoring/activities" => true,
+
+        "/api/monitoring/screenshot" => true,
+
+        "/api/monitoring/client-status" => true,
+
+        "/api/live-screen/device/pending" => true,
+
+        "/api/live-screen/device/stop" => true,
+
+        _ => false
+    };
+}
 
     private static async Task WriteResponseAsync(
         Stream stream,
