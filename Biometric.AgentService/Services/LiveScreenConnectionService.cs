@@ -116,6 +116,36 @@ public sealed class LiveScreenConnectionService : BackgroundService
                 })
             .Build();
 
+        _connection.On<Guid, int, DateTime>(
+    "LiveViewRequested",
+    (sessionId, employeeId, expiresAtUtc) =>
+    {
+        if (expiresAtUtc.ToUniversalTime() <= DateTime.UtcNow)
+        {
+            _logger.LogWarning(
+                "Expired live viewing request ignored. Session={SessionId}",
+                sessionId);
+
+            return;
+        }
+
+        _logger.LogInformation(
+            "Live viewing request received. " +
+            "Session={SessionId}, Employee={EmployeeId}, Expires={Expires}",
+            sessionId,
+            employeeId,
+            expiresAtUtc);
+    });
+
+        _connection.On<Guid>(
+            "LiveViewStopped",
+            sessionId =>
+            {
+                _logger.LogInformation(
+                    "Live viewing stop received. Session={SessionId}",
+                    sessionId);
+            });
+
         _connection.Reconnecting += error =>
         {
             _logger.LogWarning(

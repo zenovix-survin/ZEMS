@@ -34,6 +34,12 @@ public sealed class LiveScreenSessionRegistry
         {
             RemoveExpiredSessions();
 
+            if (_sessions.Values.Any(x => x.DeviceId == deviceId))
+            {
+                throw new InvalidOperationException(
+                    "This device already has a live viewing session.");
+            }
+
             if (_sessions.Values.Any(x =>
                     x.AdministratorId == administratorId))
             {
@@ -171,9 +177,7 @@ public sealed class LiveScreenSessionRegistry
         }
     }
 
-    private void EndSession(
-        LiveScreenSessionDto session,
-        LiveScreenSessionStatus status)
+    private void EndSession(LiveScreenSessionDto session,LiveScreenSessionStatus status)
     {
         session.Status = status;
         session.EndedAtUtc = DateTime.UtcNow;
@@ -190,8 +194,7 @@ public sealed class LiveScreenSessionRegistry
             status);
     }
 
-    private static LiveScreenSessionDto Clone(
-        LiveScreenSessionDto source)
+    private static LiveScreenSessionDto Clone(LiveScreenSessionDto source)
     {
         return new LiveScreenSessionDto
         {
@@ -206,5 +209,46 @@ public sealed class LiveScreenSessionRegistry
             ExpiresAtUtc = source.ExpiresAtUtc,
             EndedAtUtc = source.EndedAtUtc
         };
+    }
+
+    public LiveScreenSessionDto? GetDevicePendingRequest(int deviceId,int employeeId)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredSessions();
+
+            var session = _sessions.Values
+                .FirstOrDefault(x =>
+                    x.DeviceId == deviceId &&
+                    x.EmployeeId == employeeId &&
+                    x.Status == LiveScreenSessionStatus.Requested);
+
+            return session == null
+                ? null
+                : Clone(session);
+        }
+    }
+
+    public bool StopDeviceSession(Guid sessionId,int deviceId,int employeeId)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredSessions();
+
+            if (!_sessions.TryGetValue(sessionId, out var session))
+                return false;
+
+            if (session.DeviceId != deviceId ||
+                session.EmployeeId != employeeId)
+            {
+                return false;
+            }
+
+            EndSession(
+                session,
+                LiveScreenSessionStatus.Stopped);
+
+            return true;
+        }
     }
 }

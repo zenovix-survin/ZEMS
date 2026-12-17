@@ -5,6 +5,7 @@ public sealed class LiveScreenOptions
     public bool Enabled { get; set; } = false;
 
     public int MaxConcurrentStreams { get; set; } = 3;
+    public bool EnableSessionRequests { get; set; } = false;
 
     public int MaxConcurrentViewers { get; set; } = 3;
 
