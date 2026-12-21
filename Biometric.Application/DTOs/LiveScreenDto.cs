@@ -61,6 +61,8 @@
             public bool IsDeviceConnected { get; set; }
             public bool IsClientAgentOnline { get; set; }
 
+            public int MappingId { get; set; }
+            public bool SharingAuthorized { get; set; }
             public bool IsLiveViewAvailable { get; set; }
         }
 

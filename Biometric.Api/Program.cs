@@ -137,6 +137,8 @@ builder.Services.Configure<LiveScreenOptions>(
     builder.Configuration.GetSection("LiveScreen"));
 
 builder.Services.AddSingleton<LiveScreenSessionRegistry>();
+builder.Services.AddSingleton<LiveScreenReadiness>();
+builder.Services.AddHostedService<LiveScreenMediaSupervisor>();
 builder.Services.AddSingleton<DeviceConnectionRegistry>();
 builder.Services.AddSingleton<MediaAuthorizationService>();
 

@@ -211,6 +211,44 @@ public sealed class LiveScreenSessionRegistry
         };
     }
 
+    public IReadOnlyList<LiveScreenSessionDto> Snapshot()
+    {
+        lock (_sync) { RemoveExpiredSessions(); return _sessions.Values.Select(Clone).ToList(); }
+    }
+
+    public LiveScreenSessionDto? GetDeviceSession(int deviceId, int employeeId)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredSessions();
+            var session = _sessions.Values.FirstOrDefault(x => x.DeviceId == deviceId && x.EmployeeId == employeeId);
+            return session == null ? null : Clone(session);
+        }
+    }
+
+    public LiveScreenSessionDto? BeginPublishing(Guid id, int deviceId, int employeeId)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredSessions();
+            if (!_sessions.TryGetValue(id, out var s) || s.DeviceId != deviceId ||
+                s.EmployeeId != employeeId || s.Status != LiveScreenSessionStatus.Requested)
+                return null;
+            s.Status = LiveScreenSessionStatus.Connecting;
+            return Clone(s);
+        }
+    }
+
+    public void MarkMediaActive(Guid id)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredSessions();
+            if (_sessions.TryGetValue(id, out var s) && s.Status == LiveScreenSessionStatus.Connecting)
+                s.Status = LiveScreenSessionStatus.Active;
+        }
+    }
+
     public LiveScreenSessionDto? GetDevicePendingRequest(int deviceId,int employeeId)
     {
         lock (_sync)

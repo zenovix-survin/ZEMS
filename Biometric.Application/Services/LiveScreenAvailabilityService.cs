@@ -1,6 +1,8 @@
 ﻿using BiometricSystem.Biometric.Application.Data;
 using BiometricSystem.Biometric.Application.DTOs;
 using Microsoft.EntityFrameworkCore;
+using BiometricSystem.Biometric.Api.Configuration;
+using Microsoft.Extensions.Options;
 using static BiometricSystem.Biometric.Application.DTOs.LiveScreenDto;
 
 namespace BiometricSystem.Biometric.Api.Services;
@@ -14,10 +16,15 @@ public sealed class LiveScreenAvailabilityService
 
     private readonly DeviceConnectionRegistry _connections;
 
-    public LiveScreenAvailabilityService(AppDbContext context, DeviceConnectionRegistry connections)
+    private readonly LiveScreenReadiness _readiness;
+    private readonly LiveScreenOptions _options;
+
+    public LiveScreenAvailabilityService(AppDbContext context, DeviceConnectionRegistry connections, LiveScreenReadiness readiness, IOptions<LiveScreenOptions> options)
     {
         _context = context;
         _connections = connections;
+        _readiness = readiness;
+        _options = options.Value;
     }
 
     public async Task<List<LiveScreenEmployeeDto>>
@@ -38,6 +45,8 @@ public sealed class LiveScreenAvailabilityService
             .Select(x => new LiveScreenEmployeeDto
             {
                 EmployeeId = x.EmployeeId,
+                MappingId = x.Id,
+                SharingAuthorized = x.LiveScreenAuthorizedAtUtc != null && x.LiveScreenAuthorizedAssignmentUtc == x.AssignedAtUtc && x.LiveScreenPolicyVersion == _options.PolicyVersion,
 
                 EmployeeName =
                     x.Employee!.FullName,
@@ -67,6 +76,7 @@ public sealed class LiveScreenAvailabilityService
             employee.IsDeviceConnected =
                 _connections.IsConnected(
                     employee.DeviceId);
+            employee.IsLiveViewAvailable = _options.Enabled && employee.SharingAuthorized && employee.IsDeviceOnline && employee.IsClientAgentOnline && employee.IsDeviceConnected && _readiness.IsReady(employee.DeviceId, employee.EmployeeId, employee.MappingId);
         }
 
         return mappings;

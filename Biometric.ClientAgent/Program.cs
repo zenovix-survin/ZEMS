@@ -113,6 +113,7 @@ internal static class Program
         loggerFactory.CreateLogger<LiveScreenRequestMonitor>(),
         cts.Token);
 
+        trayForm.AddLiveScreenControls(liveScreenRequestMonitor.OpenControls);
         liveScreenRequestMonitor.Start();
 
         if (config.ShowStartupNotification) trayForm.ShowStartupNotification();

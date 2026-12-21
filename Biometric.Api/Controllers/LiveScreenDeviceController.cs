@@ -25,6 +25,7 @@ public sealed class LiveScreenDeviceController : ControllerBase
     private readonly MediaAuthorizationService _mediaAuthorization;
 
     private readonly LiveScreenOptions _options;
+    private readonly LiveScreenReadiness _readiness;
 
     public LiveScreenDeviceController(
         AppDbContext context,
@@ -32,7 +33,7 @@ public sealed class LiveScreenDeviceController : ControllerBase
         LiveScreenSessionRegistry sessions,
         DeviceConnectionRegistry connections,
         MediaAuthorizationService mediaAuthorization,
-        IOptions<LiveScreenOptions> options)
+        IOptions<LiveScreenOptions> options, LiveScreenReadiness readiness)
     {
         _context = context;
         _authentication = authentication;
@@ -40,47 +41,60 @@ public sealed class LiveScreenDeviceController : ControllerBase
         _connections = connections;
         _mediaAuthorization = mediaAuthorization;
         _options = options.Value;
+        _readiness = readiness;
     }
 
+    public sealed record PollRequest(bool Ready, DateTime? AuthorizationRevision);
+    public sealed record PublishRequest(Guid SessionId);
+
+    private Task<BiometricSystem.Biometric.Domain.Entities.EmployeeComputerMapping?> GetMapping(DeviceIdentity id, CancellationToken ct) =>
+        _context.EmployeeComputerMappings.AsNoTracking().SingleOrDefaultAsync(x => x.IsActive &&
+            x.EmployeeId == id.EmployeeId && x.ComputerDeviceId == id.DeviceId, ct);
+
     [HttpPost("pending")]
-    public async Task<IActionResult> GetPendingRequest(
-      CancellationToken ct)
+    public async Task<IActionResult> GetPendingRequest([FromBody] PollRequest request, CancellationToken ct)
     {
+        var id = await ResolveIdentityAsync(ct);
+        if (id == null) return Unauthorized();
+        var mapping = await GetMapping(id, ct);
+        var authorized = mapping != null && _readiness.Authorized(mapping) &&
+            _options.EnableSessionRequests && _connections.IsConnected(id.DeviceId);
+        if (!authorized || !request.Ready || request.AuthorizationRevision != mapping?.LiveScreenAuthorizedAtUtc)
+        {
+            _readiness.Clear(id.DeviceId);
+            var previous = _sessions.GetDeviceSession(id.DeviceId, id.EmployeeId);
+            if (previous != null)
+            {
+                _sessions.StopDeviceSession(previous.SessionId, id.DeviceId, id.EmployeeId);
+                _mediaAuthorization.RevokeSession(previous.SessionId);
+            }
+            return Ok(new { authorized, authorizationRevision = mapping?.LiveScreenAuthorizedAtUtc, session = (object?)null });
+        }
+        _readiness.Renew(mapping!);
+        var session = _sessions.GetDeviceSession(id.DeviceId, id.EmployeeId);
+        return Ok(new { authorized, authorizationRevision = mapping!.LiveScreenAuthorizedAtUtc, session });
+    }
+
+    [HttpPost("publish")]
+    public async Task<IActionResult> Publish([FromBody] PublishRequest request, CancellationToken ct)
+    {
+        var id = await ResolveIdentityAsync(ct);
+        if (id == null) return Unauthorized();
+        var mapping = await GetMapping(id, ct);
+        if (mapping == null || !_readiness.Authorized(mapping) ||
+            !_readiness.IsReady(id.DeviceId, id.EmployeeId, mapping.Id)) return Forbid();
+        var s = _sessions.BeginPublishing(request.SessionId, id.DeviceId, id.EmployeeId);
+        if (s == null) return Conflict();
         try
         {
-            var identity = await ResolveIdentityAsync(ct);
-
-            if (identity == null)
-                return Unauthorized();
-
-            if (!_options.EnableSessionRequests ||
-                !_connections.IsConnected(identity.DeviceId))
-            {
-                return NoContent();
-            }
-
-            var session = _sessions.GetDevicePendingRequest(
-                identity.DeviceId,
-                identity.EmployeeId);
-
-            if (session == null)
-                return NoContent();
-
-            return Ok(new
-            {
-                session.SessionId,
-                session.EmployeeId,
-                session.MonitorIndex,
-                session.FramesPerSecond,
-                session.ExpiresAtUtc
-            });
+            var grant = _mediaAuthorization.IssueGrant(s.SessionId, s.AdministratorId, "publish");
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { grant.Token, grant.ExpiresAtUtc, url = $"{_options.MediaPublicBaseUrl.TrimEnd('/')}/{grant.Path}/whip" });
         }
-        catch (OperationCanceledException)
-            when (HttpContext.RequestAborted.IsCancellationRequested)
+        catch (InvalidOperationException)
         {
-            // The requesting client disconnected or canceled
-            // the HTTP request. No further response is required.
-            return new EmptyResult();
+            _sessions.StopDeviceSession(s.SessionId, id.DeviceId, id.EmployeeId);
+            return Conflict();
         }
     }
 
@@ -94,6 +108,7 @@ public sealed class LiveScreenDeviceController : ControllerBase
         if (identity == null)
             return Unauthorized();
 
+        _readiness.Clear(identity.DeviceId);
         var stopped = _sessions.StopDeviceSession(
             request.SessionId,
             identity.DeviceId,

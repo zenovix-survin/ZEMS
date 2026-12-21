@@ -204,6 +204,21 @@ public sealed class MediaAuthorizationService
         }
     }
 
+    public Guid? GetBoundSession(string path, string action, string mediaId)
+    {
+        lock (_sync)
+        {
+            RemoveExpiredGrants();
+            var grant = _grants.Values.FirstOrDefault(g => g.Path == path && g.Action == action &&
+                g.MediaConnectionId == mediaId);
+            if (grant == null) return null;
+            var session = _sessions.GetSession(grant.SessionId, grant.AdministratorId);
+            var device = _connections.GetConnection(grant.DeviceId);
+            return session != null && device != null && device.ConnectionId == grant.DeviceConnectionId &&
+                IsAllowedStatus(session.Status, action) ? grant.SessionId : null;
+        }
+    }
+
     public void RevokeSession(Guid sessionId)
     {
         lock (_sync)

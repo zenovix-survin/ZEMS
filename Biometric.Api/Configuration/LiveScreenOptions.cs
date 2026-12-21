@@ -2,6 +2,10 @@
 
 public sealed class LiveScreenOptions
 {
+    public string MediaPublicBaseUrl { get; set; } = "http://127.0.0.1:8889";
+    public string MediaControlBaseUrl { get; set; } = "http://127.0.0.1:9997";
+    public int PolicyVersion { get; set; } = 1;
+
     public bool Enabled { get; set; } = false;
 
     public int MaxConcurrentStreams { get; set; } = 3;

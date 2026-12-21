@@ -88,7 +88,7 @@ public sealed class LiveScreenController : ControllerBase
     public async Task<IActionResult> StartSession(
     [FromBody] StartLiveScreenRequestDto request, CancellationToken ct)
     {
-        if (!_options.EnableSessionRequests)
+        if (!_options.Enabled || !_options.EnableSessionRequests)
         {
             return StatusCode(503, new
             {
@@ -133,6 +133,9 @@ public sealed class LiveScreenController : ControllerBase
                 message = "Employee device or ClientAgent is offline."
             });
         }
+
+        if (!employee.IsLiveViewAvailable)
+            return Conflict(new { message = "Employee has not authorized and selected a sharing source." });
 
         var connection = _connections
             .GetConnection(employee.DeviceId);
@@ -283,6 +286,20 @@ public sealed class LiveScreenController : ControllerBase
 
         return NoContent();
     }
+    [HttpPost("sessions/{sessionId:guid}/viewer")]
+    public IActionResult Viewer(Guid sessionId)
+    {
+        var id = GetAdministratorId();
+        if (id == null) return Unauthorized();
+        try
+        {
+            var grant = _mediaAuthorization.IssueGrant(sessionId, id, "read");
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { grant.Token, grant.ExpiresAtUtc, url = $"{_options.MediaPublicBaseUrl.TrimEnd('/')}/{grant.Path}/whep" });
+        }
+        catch (InvalidOperationException) { return Conflict(new { message = "Live media is not available." }); }
+    }
+
     private string? GetAdministratorId()
     {
         return User.FindFirstValue(
