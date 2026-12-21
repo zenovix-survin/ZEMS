@@ -6,6 +6,7 @@ namespace Biometric.ClientAgent.Models;
 /// </summary>
 public class ClientAgentConfig
 {
+    public string PreferredDisplayName { get; set; } =   "Display 1";
     public string PipeName { get; set; } = "ZemsAgentPipe";
 
     // ── Screenshot settings ─────────────────────────────────────────────────
@@ -18,6 +19,7 @@ public class ClientAgentConfig
 
     /// <summary>JPEG quality (1–100). Lower = smaller file. Default 60.</summary>
     public int ScreenshotJpegQuality { get; set; } = 60;
+
 
     // ── Activity polling settings ───────────────────────────────────────────
     /// <summary>

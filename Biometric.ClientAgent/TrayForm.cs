@@ -38,6 +38,30 @@ internal sealed class TrayForm : Form
         }
     }
 
+    public void AddLiveScreenControls(Action open)
+    {
+        if (_menu == null)
+            InitializeTrayIcon();
+
+        _menu!.Items.Insert(
+            0,
+            new ToolStripMenuItem(
+                "Live screen sharing",
+                null,
+                (_, _) => open()));
+
+        if (_notifyIcon != null)
+        {
+            _notifyIcon.MouseClick += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    open();
+                }
+            };
+        }
+    }
+
     private void InitializeTrayIcon()
     {
         _menu = new ContextMenuStrip();

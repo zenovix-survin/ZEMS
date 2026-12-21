@@ -10,6 +10,10 @@
         public DateTime AssignedAtUtc { get; set; }
         public DateTime? UnassignedAtUtc { get; set; }
 
+        public DateTime? LiveScreenAuthorizedAtUtc { get; set; }
+        public DateTime? LiveScreenAuthorizedAssignmentUtc { get; set; }
+        public int? LiveScreenPolicyVersion { get; set; }
+
         public Employee? Employee { get; set; }
         public ComputerDevice? ComputerDevice { get; set; }
     }

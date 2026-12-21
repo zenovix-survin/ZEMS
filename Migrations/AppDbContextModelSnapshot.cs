@@ -442,6 +442,15 @@ namespace BiometricSystem.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("LiveScreenAuthorizedAssignmentUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LiveScreenAuthorizedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("LiveScreenPolicyVersion")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("UnassignedAtUtc")
                         .HasColumnType("datetime2");
 

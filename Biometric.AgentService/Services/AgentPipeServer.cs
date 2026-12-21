@@ -310,6 +310,7 @@ public sealed class AgentPipeServer : BackgroundService
 
         "/api/monitoring/client-status" => true,
 
+        "/api/live-screen/device/publish" => true,
         "/api/live-screen/device/pending" => true,
 
         "/api/live-screen/device/stop" => true,
