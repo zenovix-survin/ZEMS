@@ -64,6 +64,8 @@
             public int MappingId { get; set; }
             public bool SharingAuthorized { get; set; }
             public bool IsLiveViewAvailable { get; set; }
+            public bool IsLocked { get; set; }
+            public List<LiveScreenMonitorDto> Monitors { get; set; } = new();
         }
 
         public sealed class LiveScreenMonitorDto

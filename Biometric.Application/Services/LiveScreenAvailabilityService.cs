@@ -48,7 +48,7 @@ public sealed class LiveScreenAvailabilityService
                 MappingId = x.Id,
                 SharingAuthorized = x.LiveScreenAuthorizedAtUtc != null && x.LiveScreenAuthorizedAssignmentUtc == x.AssignedAtUtc && x.LiveScreenPolicyVersion == _options.PolicyVersion,
 
-                EmployeeName =
+                EmployeeName = 
                     x.Employee!.FullName,
 
                 DeviceId = x.ComputerDeviceId,
@@ -76,7 +76,9 @@ public sealed class LiveScreenAvailabilityService
             employee.IsDeviceConnected =
                 _connections.IsConnected(
                     employee.DeviceId);
-            employee.IsLiveViewAvailable = _options.Enabled && employee.SharingAuthorized && employee.IsDeviceOnline && employee.IsClientAgentOnline && employee.IsDeviceConnected && _readiness.IsReady(employee.DeviceId, employee.EmployeeId, employee.MappingId);
+            employee.IsLocked = _readiness.IsLocked(employee.DeviceId);
+            employee.Monitors = _readiness.GetMonitors(employee.DeviceId).ToList();
+            employee.IsLiveViewAvailable = _options.Enabled && employee.SharingAuthorized && employee.IsDeviceOnline && employee.IsClientAgentOnline && employee.IsDeviceConnected && !employee.IsLocked && _readiness.IsReady(employee.DeviceId, employee.EmployeeId, employee.MappingId);
         }
 
         return mappings;

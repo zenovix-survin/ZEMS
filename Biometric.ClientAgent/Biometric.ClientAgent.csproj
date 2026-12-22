@@ -8,6 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>BiometricClientAgent</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Run as a single-instance tray app; no console window -->
   </PropertyGroup>
 

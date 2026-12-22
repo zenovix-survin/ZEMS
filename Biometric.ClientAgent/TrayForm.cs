@@ -15,6 +15,7 @@ internal sealed class TrayForm : Form
     private readonly ILogger _logger;
     private NotifyIcon? _notifyIcon;
     private ContextMenuStrip? _menu;
+    private ToolStripMenuItem? _liveStatusItem;
 
     public TrayForm(
         ClientAgentConfig config,
@@ -38,27 +39,32 @@ internal sealed class TrayForm : Form
         }
     }
 
-    public void AddLiveScreenControls(Action open)
+    public void SetLiveScreenStatus(string statusText)
     {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke((Action)(() => SetLiveScreenStatus(statusText))); } catch (InvalidOperationException) { }
+            return;
+        }
+
         if (_menu == null)
             InitializeTrayIcon();
 
-        _menu!.Items.Insert(
-            0,
-            new ToolStripMenuItem(
-                "Live screen sharing",
-                null,
-                (_, _) => open()));
+        if (_liveStatusItem == null)
+        {
+            _liveStatusItem = new ToolStripMenuItem(statusText) { Enabled = false };
+            _menu!.Items.Insert(0, _liveStatusItem);
+        }
+        else
+        {
+            _liveStatusItem.Text = statusText;
+        }
 
         if (_notifyIcon != null)
         {
-            _notifyIcon.MouseClick += (_, e) =>
-            {
-                if (e.Button == MouseButtons.Left)
-                {
-                    open();
-                }
-            };
+            var tooltip = $"ZEMS — {statusText}";
+            _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
         }
     }
 

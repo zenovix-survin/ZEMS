@@ -70,6 +70,7 @@ builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<
         Microsoft.Extensions.Options.IOptions<AgentServiceConfig>>().Value);
 
+builder.Services.AddSingleton<LiveScreenSignalQueue>();
 builder.Services.AddHostedService<AgentPipeServer>();
 builder.Services.AddHostedService<LiveScreenConnectionService>();
 

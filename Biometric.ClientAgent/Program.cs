@@ -108,12 +108,12 @@ internal static class Program
         using var trayForm = new TrayForm(config, cts, logger);
 
         using var liveScreenRequestMonitor =
-    new LiveScreenRequestMonitor(
-        http,
-        loggerFactory.CreateLogger<LiveScreenRequestMonitor>(),
-        cts.Token);
+            new LiveScreenRequestMonitor(
+                http,
+                loggerFactory.CreateLogger<LiveScreenRequestMonitor>(),
+                cts.Token,
+                trayForm.SetLiveScreenStatus);
 
-        trayForm.AddLiveScreenControls(liveScreenRequestMonitor.OpenControls);
         liveScreenRequestMonitor.Start();
 
         if (config.ShowStartupNotification) trayForm.ShowStartupNotification();

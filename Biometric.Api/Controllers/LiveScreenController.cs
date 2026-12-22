@@ -1,9 +1,11 @@
 ﻿using BiometricSystem.Biometric.Api.Configuration;
 using BiometricSystem.Biometric.Api.Hubs;
 using BiometricSystem.Biometric.Api.Services;
+using BiometricSystem.Biometric.Application.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System.Security.Claims;
 using static BiometricSystem.Biometric.Application.DTOs.LiveScreenDto;
@@ -24,6 +26,8 @@ public sealed class LiveScreenController : ControllerBase
     private readonly LiveScreenOptions _options;
 
     private readonly MediaAuthorizationService _mediaAuthorization;
+    private readonly LiveScreenReadiness _readiness;
+    private readonly AppDbContext _db;
 
     private readonly ILogger<LiveScreenController> _logger;
 
@@ -34,6 +38,8 @@ public sealed class LiveScreenController : ControllerBase
       IHubContext<DeviceConnectionHub> deviceHub,
       IOptions<LiveScreenOptions> options,
       MediaAuthorizationService mediaAuthorization,
+      LiveScreenReadiness readiness,
+      AppDbContext db,
       ILogger<LiveScreenController> logger)
     {
         _availability = availability;
@@ -42,6 +48,8 @@ public sealed class LiveScreenController : ControllerBase
         _deviceHub = deviceHub;
         _options = options.Value;
         _mediaAuthorization = mediaAuthorization;
+        _readiness = readiness;
+        _db = db;
         _logger = logger;
     }
 
@@ -82,6 +90,66 @@ public sealed class LiveScreenController : ControllerBase
             .ToList();
 
         return Ok(devices);
+    }
+
+    public sealed record AdminAuthorizationRequest(bool Enabled);
+
+    [HttpPost("employees/{employeeId:int}/authorization")]
+    public async Task<IActionResult> SetEmployeeAuthorization(
+        int employeeId,
+        [FromBody] AdminAuthorizationRequest request,
+        CancellationToken ct)
+    {
+        var adminId = GetAdministratorId();
+        if (string.IsNullOrWhiteSpace(adminId)) return Unauthorized();
+        if (!_options.Enabled && request.Enabled)
+            return Conflict(new { message = "Live screen monitoring is disabled in server configuration." });
+
+        var rows = await _db.EmployeeComputerMappings
+            .Where(x => x.EmployeeId == employeeId && x.IsActive &&
+                x.Employee != null && x.Employee.IsActive &&
+                x.ComputerDevice != null && x.ComputerDevice.IsActive)
+            .Take(2)
+            .ToListAsync(ct);
+
+        if (rows.Count != 1)
+            return NotFound(new { message = "No unique active employee-device assignment found." });
+
+        var mapping = rows[0];
+        mapping.LiveScreenAuthorizedAtUtc = request.Enabled ? DateTime.UtcNow : null;
+        mapping.LiveScreenAuthorizedAssignmentUtc = request.Enabled ? mapping.AssignedAtUtc : null;
+        mapping.LiveScreenPolicyVersion = request.Enabled ? _options.PolicyVersion : null;
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogInformation(
+            "Admin {AdminId} set live screen authorization={Enabled} for Employee={EmployeeId}, Device={DeviceId}",
+            adminId, request.Enabled, mapping.EmployeeId, mapping.ComputerDeviceId);
+
+        if (!request.Enabled)
+        {
+            _readiness.Clear(mapping.ComputerDeviceId);
+            var active = _sessions.GetDeviceSession(mapping.ComputerDeviceId, mapping.EmployeeId);
+            if (active != null)
+            {
+                _sessions.StopDeviceSession(active.SessionId, mapping.ComputerDeviceId, mapping.EmployeeId);
+                _mediaAuthorization.RevokeSession(active.SessionId);
+                var conn = _connections.GetConnection(mapping.ComputerDeviceId);
+                if (conn != null)
+                {
+                    try
+                    {
+                        await _deviceHub.Clients.Client(conn.ConnectionId)
+                            .SendAsync("LiveViewStopped", active.SessionId, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Unable to notify device of revocation. Session={SessionId}", active.SessionId);
+                    }
+                }
+            }
+        }
+
+        return NoContent();
     }
 
     [HttpPost("sessions/start")]
@@ -134,8 +202,40 @@ public sealed class LiveScreenController : ControllerBase
             });
         }
 
-        if (!employee.IsLiveViewAvailable)
-            return Conflict(new { message = "Employee has not authorized and selected a sharing source." });
+        if (employee.IsLocked)
+        {
+            return Conflict(new
+            {
+                message = "Employee session is currently locked."
+            });
+        }
+
+        // One-click admin-consented model: starting a stream automatically records
+        // authorization for the active mapping and renews the readiness lease.
+        if (!employee.SharingAuthorized)
+        {
+            var mapping = await _db.EmployeeComputerMappings
+                .SingleOrDefaultAsync(x => x.Id == employee.MappingId && x.IsActive, ct);
+
+            if (mapping == null)
+            {
+                return NotFound(new
+                {
+                    message = "No unique active employee-device assignment found."
+                });
+            }
+
+            mapping.LiveScreenAuthorizedAtUtc = DateTime.UtcNow;
+            mapping.LiveScreenAuthorizedAssignmentUtc = mapping.AssignedAtUtc;
+            mapping.LiveScreenPolicyVersion = _options.PolicyVersion;
+            await _db.SaveChangesAsync(ct);
+
+            _readiness.Renew(mapping, employee.Monitors, isLocked: false);
+
+            _logger.LogInformation(
+                "Admin {AdminId} auto-enabled live screen policy on StartSession. Employee={EmployeeId}, Device={DeviceId}, Monitor={MonitorIndex}",
+                adminId, mapping.EmployeeId, mapping.ComputerDeviceId, request.MonitorIndex);
+        }
 
         var connection = _connections
             .GetConnection(employee.DeviceId);

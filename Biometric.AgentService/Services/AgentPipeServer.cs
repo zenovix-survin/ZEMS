@@ -22,6 +22,7 @@ public sealed class AgentPipeServer : BackgroundService
     private readonly AgentServiceConfig _config;
     private readonly CredentialStore _credentials;
     private readonly HttpClient _http;
+    private readonly LiveScreenSignalQueue _signals;
     private readonly ILogger<AgentPipeServer> _logger;
 
     private static readonly JsonSerializerOptions JsonOptions =
@@ -31,11 +32,13 @@ public sealed class AgentPipeServer : BackgroundService
         AgentServiceConfig config,
         CredentialStore credentials,
         HttpClient http,
+        LiveScreenSignalQueue signals,
         ILogger<AgentPipeServer> logger)
     {
         _config = config;
         _credentials = credentials;
         _http = http;
+        _signals = signals;
         _logger = logger;
     }
 
@@ -175,6 +178,19 @@ public sealed class AgentPipeServer : BackgroundService
         {
             throw new InvalidOperationException(
                 "Only POST requests are permitted.");
+        }
+
+        if (string.Equals(request.PathAndQuery.Split('?')[0], "/local/live-screen/signal", StringComparison.OrdinalIgnoreCase))
+        {
+            var snapshot = _signals.Read();
+            var localResponse = new PipeResponse
+            {
+                StatusCode = 200,
+                ContentType = "application/json",
+                Body = JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions)
+            };
+            await WriteResponseAsync(pipe, localResponse, ct);
+            return;
         }
 
         if (!IsAllowedPath(request.PathAndQuery))

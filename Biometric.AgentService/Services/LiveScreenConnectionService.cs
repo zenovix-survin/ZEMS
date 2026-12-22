@@ -8,16 +8,19 @@ public sealed class LiveScreenConnectionService : BackgroundService
     private readonly CredentialStore _credentials;
 
     private readonly ILogger<LiveScreenConnectionService> _logger;
+    private readonly LiveScreenSignalQueue _signals;
 
     private HubConnection? _connection;
 
     public LiveScreenConnectionService(
         AgentServiceConfig config,
         CredentialStore credentials,
+        LiveScreenSignalQueue signals,
         ILogger<LiveScreenConnectionService> logger)
     {
         _config = config;
         _credentials = credentials;
+        _signals = signals;
         _logger = logger;
     }
 
@@ -129,8 +132,9 @@ public sealed class LiveScreenConnectionService : BackgroundService
             return;
         }
 
+        _signals.RecordStart(sessionId, expiresAtUtc);
         _logger.LogInformation(
-            "Live viewing request received. " +
+            "Live viewing request received and queued for ClientAgent. " +
             "Session={SessionId}, Employee={EmployeeId}, Expires={Expires}",
             sessionId,
             employeeId,
@@ -141,8 +145,9 @@ public sealed class LiveScreenConnectionService : BackgroundService
             "LiveViewStopped",
             sessionId =>
             {
+                _signals.RecordStop(sessionId);
                 _logger.LogInformation(
-                    "Live viewing stop received. Session={SessionId}",
+                    "Live viewing stop received and queued for ClientAgent. Session={SessionId}",
                     sessionId);
             });
 
