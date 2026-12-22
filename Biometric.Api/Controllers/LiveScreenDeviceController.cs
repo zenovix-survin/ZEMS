@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using static BiometricSystem.Biometric.Application.DTOs.LiveScreenDto;
 //This controller will validate the device token, check the assigned employee and verify the Windows username before delivering a live viewing request.
 namespace BiometricSystem.Biometric.Api.Controllers;
 
@@ -44,7 +45,11 @@ public sealed class LiveScreenDeviceController : ControllerBase
         _readiness = readiness;
     }
 
-    public sealed record PollRequest(bool Ready, DateTime? AuthorizationRevision);
+    public sealed record PollRequest(
+        bool Ready,
+        DateTime? AuthorizationRevision,
+        bool Locked = false,
+        List<LiveScreenMonitorDto>? Monitors = null);
     public sealed record PublishRequest(Guid SessionId);
 
     private Task<BiometricSystem.Biometric.Domain.Entities.EmployeeComputerMapping?> GetMapping(DeviceIdentity id, CancellationToken ct) =>
@@ -59,9 +64,17 @@ public sealed class LiveScreenDeviceController : ControllerBase
         var mapping = await GetMapping(id, ct);
         var authorized = mapping != null && _readiness.Authorized(mapping) &&
             _options.EnableSessionRequests && _connections.IsConnected(id.DeviceId);
-        if (!authorized || !request.Ready || request.AuthorizationRevision != mapping?.LiveScreenAuthorizedAtUtc)
+        if (!authorized || request.Locked || !request.Ready)
         {
-            _readiness.Clear(id.DeviceId);
+            if (mapping != null && request.Locked)
+            {
+                _readiness.Renew(mapping, request.Monitors, isLocked: true);
+            }
+            else
+            {
+                _readiness.Clear(id.DeviceId);
+            }
+
             var previous = _sessions.GetDeviceSession(id.DeviceId, id.EmployeeId);
             if (previous != null)
             {
@@ -70,7 +83,7 @@ public sealed class LiveScreenDeviceController : ControllerBase
             }
             return Ok(new { authorized, authorizationRevision = mapping?.LiveScreenAuthorizedAtUtc, session = (object?)null });
         }
-        _readiness.Renew(mapping!);
+        _readiness.Renew(mapping!, request.Monitors, isLocked: false);
         var session = _sessions.GetDeviceSession(id.DeviceId, id.EmployeeId);
         return Ok(new { authorized, authorizationRevision = mapping!.LiveScreenAuthorizedAtUtc, session });
     }
