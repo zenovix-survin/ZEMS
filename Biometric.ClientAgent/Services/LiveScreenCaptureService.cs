@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace Biometric.ClientAgent.Services;
@@ -110,6 +111,10 @@ internal sealed class LiveScreenCaptureService
             var keepaliveEvery = TimeSpan.FromMilliseconds(Math.Max(250, intervalMs * 2));
             var lastWriteUtc = DateTime.MinValue;
 
+            bool cursorVisible = false;
+            int cursorX = 0;
+            int cursorY = 0;
+
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
             while (await timer.WaitForNextTickAsync(ct))
             {
@@ -117,9 +122,16 @@ internal sealed class LiveScreenCaptureService
                 IntPtr desktopTexture = IntPtr.Zero;
                 bool frameAcquired = false;
 
+             
+
                 try
                 {
-                    int hr = acquireNextFrame(duplication, timeoutMs, out _, out desktopResource);
+                    int hr = acquireNextFrame(
+                    duplication,
+                    timeoutMs,
+                    out var frameInfo,
+                    out desktopResource);
+
                     if (hr == DXGI_ERROR_WAIT_TIMEOUT)
                     {
                         // Static screen optimization: avoid GPU/staging copy; send cached frame only for keepalive.
@@ -136,6 +148,14 @@ internal sealed class LiveScreenCaptureService
 
                     Marshal.ThrowExceptionForHR(hr);
                     frameAcquired = true;
+
+                    if (frameInfo.LastMouseUpdateTime != 0)
+                    {
+                        cursorVisible = frameInfo.PointerVisible != 0;
+
+                        cursorX = frameInfo.PointerPosition.X;
+                        cursorY = frameInfo.PointerPosition.Y;
+                    }
 
                     var texIid = IID_ID3D11Texture2D;
                     Marshal.ThrowExceptionForHR(Marshal.QueryInterface(desktopResource, in texIid, out desktopTexture));
@@ -175,7 +195,21 @@ internal sealed class LiveScreenCaptureService
                     }
 
                     hasLastFrame = true;
-                    await destination.WriteAsync(rentedBuffer.AsMemory(0, frameBytes), ct);
+                    // Render the separate mouse pointer onto the fresh frame.
+                    if (cursorVisible)
+                    {
+                        DrawMouseCursor(
+                            rentedBuffer,
+                            target.Width,
+                            target.Height,
+                            cursorX,
+                            cursorY);
+                    }
+
+                    // Send the completed frame to FFmpeg.
+                    await destination.WriteAsync(
+                        rentedBuffer.AsMemory(0, frameBytes),
+                        ct);
                     lastWriteUtc = DateTime.UtcNow;
                 }
                 finally
@@ -294,5 +328,87 @@ internal sealed class LiveScreenCaptureService
         public int PointerVisible;
         public uint TotalMetadataBufferSize;
         public uint PointerShapeBufferSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public int flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorInfo(
+        ref CURSORINFO pci);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DrawIconEx(
+        IntPtr hdc,
+        int xLeft,
+        int yTop,
+        IntPtr hIcon,
+        int cxWidth,
+        int cyWidth,
+        uint istepIfAniCur,
+        IntPtr hbrFlickerFreeDraw,
+        uint diFlags);
+
+    private const int CURSOR_SHOWING = 0x00000001;
+    private const uint DI_NORMAL = 0x0003;
+
+    private static unsafe void DrawMouseCursor(
+        byte[] buffer,
+        int width,
+        int height,
+        int cursorX,
+        int cursorY)
+    {
+        var cursorInfo = new CURSORINFO
+        {
+            cbSize = Marshal.SizeOf<CURSORINFO>()
+        };
+
+        if (!GetCursorInfo(ref cursorInfo))
+            return;
+
+        if ((cursorInfo.flags & CURSOR_SHOWING) == 0 ||
+            cursorInfo.hCursor == IntPtr.Zero)
+            return;
+
+        fixed (byte* bufferPtr = buffer)
+        {
+            using var bitmap = new Bitmap(
+                width,
+                height,
+                width * 4,
+                PixelFormat.Format32bppRgb,
+                (IntPtr)bufferPtr);
+
+            using var graphics = Graphics.FromImage(bitmap);
+
+            IntPtr hdc = graphics.GetHdc();
+
+            try
+            {
+                DrawIconEx(
+                    hdc,
+                    cursorX,
+                    cursorY,
+                    cursorInfo.hCursor,
+                    0,
+                    0,
+                    0,
+                    IntPtr.Zero,
+                    DI_NORMAL);
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
+            }
+        }
     }
 }

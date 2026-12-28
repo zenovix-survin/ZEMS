@@ -11,12 +11,17 @@ namespace BiometricSystem.Biometric.Application.Services
     {
         private readonly AppDbContext _context;
         private readonly ILogger<MonitoringService> _logger;
+        private readonly IWebHostEnvironment _environment;
+        private readonly ProductivityAnalyticsService _productivityAnalytics;
+        private readonly ProductivityRuleService _productivityRules;
 
-
-        public MonitoringService(AppDbContext context, ILogger<MonitoringService> logger)
+        public MonitoringService(AppDbContext context, ILogger<MonitoringService> logger, IWebHostEnvironment environment, ProductivityAnalyticsService productivityAnalytics, ProductivityRuleService productivityRules)
         {
             _context = context;
             _logger = logger;
+            _environment = environment;
+            _productivityAnalytics = productivityAnalytics;
+            _productivityRules = productivityRules;
         }
 
         // ------------------------------------------------
@@ -258,72 +263,7 @@ namespace BiometricSystem.Biometric.Application.Services
             return true;
         }
 
-        public async Task<ProductivityRuleDto?> UpdateProductivityRuleAsync(
-                                                                   int id,ProductivityRuleDto request)
-        {
-            var rule = await _context.ProductivityRules
-                .FirstOrDefaultAsync(r => r.Id == id && r.IsActive);
-
-            if (rule == null)
-                return null;
-
-            if (string.IsNullOrWhiteSpace(request.RuleType) ||
-                string.IsNullOrWhiteSpace(request.MatchValue) ||
-                string.IsNullOrWhiteSpace(request.Classification))
-            {
-                throw new ArgumentException(
-                    "Rule type, match value and classification are required.");
-            }
-
-            var ruleType = NormalizeRuleType(request.RuleType);
-            var classification = NormalizeClassification(request.Classification);
-
-            if (ruleType == null || classification == null)
-                throw new ArgumentException("Invalid rule type or classification.");
-
-            if (string.IsNullOrWhiteSpace(request.MatchValue) ||
-                request.MatchValue.Trim().Length > 500)
-            {
-                throw new ArgumentException("Invalid match value.");
-            }
-
-            if (request.Priority < 1)
-                throw new ArgumentException("Priority must be at least 1.");
-
-            if (!new[] { "Application", "Website" }
-                .Contains(ruleType, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    "Rule type must be Application or Website.");
-            }
-
-            if (!new[] { "Productive", "Unproductive", "Neutral" }
-                .Contains(classification, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    "Invalid productivity classification.");
-            }
-
-            if (request.Priority < 1)
-                throw new ArgumentException("Priority must be at least 1.");
-
-            rule.RuleType = ruleType;
-            rule.MatchValue = request.MatchValue.Trim();
-            rule.Classification = classification;
-            rule.Priority = request.Priority;
-
-            await _context.SaveChangesAsync();
-
-            return new ProductivityRuleDto
-            {
-                Id = rule.Id,
-                RuleType = rule.RuleType,
-                MatchValue = rule.MatchValue,
-                Classification = rule.Classification,
-                Priority = rule.Priority
-            };
-        }
-
+       
 
         public async Task<bool> SaveScreenshotAsync(
     string deviceToken, string windowsUserName,
@@ -472,7 +412,7 @@ namespace BiometricSystem.Biometric.Application.Services
 
             // Physical storage outside wwwroot
             var storageRoot = Path.Combine(
-                Directory.GetCurrentDirectory(),
+                _environment.ContentRootPath,
                 "App_Data",
                 "EmployeeScreenshots");
 
@@ -557,7 +497,7 @@ namespace BiometricSystem.Biometric.Application.Services
 
             var storageRoot = Path.GetFullPath(
                 Path.Combine(
-                    Directory.GetCurrentDirectory(),
+                    _environment.ContentRootPath,
                     "App_Data",
                     "EmployeeScreenshots"));
 
@@ -594,117 +534,7 @@ namespace BiometricSystem.Biometric.Application.Services
             return (stream, screenshot.ContentType);
         }
 
-        public async Task<List<ProductivityRuleDto>> GetProductivityRulesAsync()
-        {
-            return await _context.ProductivityRules
-                .Where(r => r.IsActive)
-                .OrderByDescending(r => r.Priority)
-                .Select(r => new ProductivityRuleDto
-                {
-                    Id = r.Id,
-                    RuleType = r.RuleType,
-                    MatchValue = r.MatchValue,
-                    Classification = r.Classification,
-                    Priority = r.Priority
-                })
-                .ToListAsync();
-        }
-
-        public async Task<ProductivityRuleDto> CreateProductivityRuleAsync(
-    ProductivityRuleDto request)
-        {
-            if (string.IsNullOrWhiteSpace(request.RuleType) ||
-                string.IsNullOrWhiteSpace(request.MatchValue) ||
-                string.IsNullOrWhiteSpace(request.Classification))
-            {
-                throw new ArgumentException(
-                    "Rule type, match value and classification are required.");
-            }
-
-            var ruleType = NormalizeRuleType(request.RuleType);
-            var classification = NormalizeClassification(request.Classification);
-
-            if (ruleType == null || classification == null)
-                throw new ArgumentException("Invalid rule type or classification.");
-
-            if (string.IsNullOrWhiteSpace(request.MatchValue) ||
-                request.MatchValue.Trim().Length > 500)
-            {
-                throw new ArgumentException("Invalid match value.");
-            }
-
-            if (request.Priority < 1)
-                throw new ArgumentException("Priority must be at least 1.");
-
-            if (!new[] { "Application", "Website" }
-                .Contains(ruleType, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    "Rule type must be Application or Website.");
-            }
-
-            if (!new[] { "Productive", "Unproductive", "Neutral" }
-                .Contains(classification, StringComparer.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    "Invalid productivity classification.");
-            }
-
-            if (request.Priority < 1)
-                throw new ArgumentException("Priority must be at least 1.");
-
-            var duplicateExists = await _context.ProductivityRules
-                .AnyAsync(x =>
-                   x.IsActive &&
-                   x.RuleType == ruleType &&
-                   x.MatchValue == request.MatchValue.Trim());
-
-            if (duplicateExists)
-                throw new ArgumentException("This productivity rule already exists.");
-
-            var rule = new ProductivityRule
-            {
-                RuleType = ruleType,
-                MatchValue = request.MatchValue.Trim(),
-                Classification = classification,
-                Priority = request.Priority,
-                IsActive = true,
-                CreatedAtUtc = DateTime.UtcNow
-            };
-
-            _context.ProductivityRules.Add(rule);
-
-            await _context.SaveChangesAsync();
-
-            return new ProductivityRuleDto
-            {
-                Id = rule.Id,
-                RuleType = rule.RuleType,
-                MatchValue = rule.MatchValue,
-                Classification = rule.Classification,
-                Priority = rule.Priority
-            };
-        }
-
-        //delete productivity rule soft delete
-        public async Task<bool> DeleteProductivityRuleAsync(int id)
-        {
-            var rule = await _context.ProductivityRules
-                .FirstOrDefaultAsync(r => r.Id == id);
-
-            if (rule == null)
-                return false;
-
-            _context.ProductivityRules.Remove(rule);
-
-            await _context.SaveChangesAsync();
-
-            return true;
-        }
-        // ------------------------------------------------
-        // DEVICE AUTHENTICATION
-        // ------------------------------------------------
-
+       
 
         private static string HashTokenSha256(string token)
         {
@@ -730,30 +560,7 @@ namespace BiometricSystem.Biometric.Application.Services
 
 
         // uses 150ms of heavy CPU per check to stop password crackers,per request (taking 5+ seconds of 100% CPU for a single screenshot!). 
-        /*  private async Task<ComputerDevice?> GetAuthenticatedDeviceAsync(
-              string deviceToken)
-          {
-              if (string.IsNullOrWhiteSpace(deviceToken))
-                  return null;
-
-              var devices = await _context.ComputerDevices
-                  .Where(d =>
-                      d.IsActive &&
-                      d.DeviceAccessTokenHash != null &&
-                      d.DeviceAccessTokenExpiresAtUtc > DateTime.UtcNow)
-                  .ToListAsync();
-
-              foreach (var device in devices)
-              {
-                  if (BCrypt.Net.BCrypt.Verify(
-                      deviceToken,
-                      device.DeviceAccessTokenHash))
-                      return device;
-              }
-
-              return null;
-          } */
-
+       
         // ------------------------------------------------
         // DEVICE HEARTBEAT
         // ------------------------------------------------
@@ -1088,22 +895,12 @@ namespace BiometricSystem.Biometric.Application.Services
             // Classify valid, new events.
             if (newActivities.Count > 0)
             {
-                var rules = await _context.ProductivityRules
-                    .Where(x => x.IsActive)
-                    .OrderByDescending(x => x.Priority)
-                    .ThenBy(x => x.Id)
-                    .ToListAsync();
+                await _productivityRules
+                    .ClassifyActivitiesAsync(newActivities);
 
-                foreach (var activity in newActivities)
-                {
-                    activity.ProductivityCategory =
-                        ClassifyActivity(activity, rules);
-                }
+                _context.EmployeeActivityLogs
+                    .AddRange(newActivities);
 
-                _context.EmployeeActivityLogs.AddRange(newActivities);
-
-                // Do not swallow database errors. If saving fails, the API must
-                // return an error so the client retains the pending batch.
                 await _context.SaveChangesAsync();
             }
 
@@ -1304,179 +1101,42 @@ namespace BiometricSystem.Biometric.Application.Services
             };
         }
 
-        private static string? NormalizeRuleType(string? value)
+        public Task<List<ProductivityRuleDto>>
+        GetProductivityRulesAsync()
         {
-            if (string.Equals(value?.Trim(), "Application",
-                StringComparison.OrdinalIgnoreCase))
-                return "Application";
-
-            if (string.Equals(value?.Trim(), "Website",
-                StringComparison.OrdinalIgnoreCase))
-                return "Website";
-
-            return null;
+            return _productivityRules
+                .GetProductivityRulesAsync();
         }
 
-        private static string? NormalizeClassification(string? value)
+        public Task<ProductivityRuleDto>
+            CreateProductivityRuleAsync(
+                ProductivityRuleDto request)
         {
-            if (string.Equals(value?.Trim(), "Productive",
-                StringComparison.OrdinalIgnoreCase))
-                return "Productive";
-
-            if (string.Equals(value?.Trim(), "Unproductive",
-                StringComparison.OrdinalIgnoreCase))
-                return "Unproductive";
-
-            if (string.Equals(value?.Trim(), "Neutral",
-                StringComparison.OrdinalIgnoreCase))
-                return "Neutral";
-
-            return null;
+            return _productivityRules
+                .CreateProductivityRuleAsync(request);
         }
 
-        public async Task<EmployeePerformanceSummaryDto> GetEmployeeShiftPerformanceAsync(int employeeId, DateTime date)
+        public Task<ProductivityRuleDto?>
+            UpdateProductivityRuleAsync(
+                int id,
+                ProductivityRuleDto request)
         {
-            var startUtc = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
-            var endUtc = startUtc.AddDays(1);
+            return _productivityRules
+                .UpdateProductivityRuleAsync(id, request);
+        }
 
-            // ── Resolve the employee's actual shift ───────────────────────────────
-            var employee = await _context.Employees
-                .AsNoTracking()
-                .Include(e => e.Shift)
-                .FirstOrDefaultAsync(e => e.Id == employeeId);
+        public Task<bool>
+            DeleteProductivityRuleAsync(int id)
+        {
+            return _productivityRules
+                .DeleteProductivityRuleAsync(id);
+        }
 
-            // Fall back to 8-hour default only if no shift is assigned.
-            int totalShiftSeconds;
-            string shiftStatus = "NotStarted";
-
-            if (employee?.Shift != null)
-            {
-                var shift = employee.Shift;
-
-                // Calculate shift duration from StartTime and EndTime.
-                // Handle overnight shifts (e.g. 22:00 → 06:00).
-                var shiftStart = shift.StartTime.ToTimeSpan();
-                var shiftEnd = shift.EndTime.ToTimeSpan();
-
-                double shiftHours = shiftEnd > shiftStart
-                    ? (shiftEnd - shiftStart).TotalHours          // same-day shift
-                    : (TimeSpan.FromHours(24) - shiftStart + shiftEnd).TotalHours; // overnight
-
-                // FullDayMinHours is the contractual working hours for a full day.
-                // Use it as the denominator for the productivity score.
-                totalShiftSeconds = (int)(shift.FullDayMinHours * 3600);
-
-                // Determine shift status based on current time vs. shift window.
-                var nowLocal = DateTime.Now.TimeOfDay;
-                if (date.Date == DateTime.Today)
-                {
-                    if (nowLocal < shiftStart)
-                        shiftStatus = "NotStarted";
-                    else if (nowLocal >= shiftEnd && shiftEnd > shiftStart)
-                        shiftStatus = "Completed";
-                    else
-                        shiftStatus = "InProgress";
-                }
-                else
-                {
-                    shiftStatus = "Completed"; // Historical date — always completed.
-                }
-            }
-            else
-            {
-                // No shift assigned; use 8-hour default.
-                totalShiftSeconds = 28800;
-                shiftStatus = "Completed";
-            }
-
-            // ── Load completed activity intervals for the day ─────────────────────
-            var logs = await _context.EmployeeActivityLogs
-                .AsNoTracking()
-                .Where(x =>
-                    x.EmployeeId == employeeId &&
-                    x.StartedAtUtc >= startUtc &&
-                    x.StartedAtUtc < endUtc &&
-                    x.EndedAtUtc != null)
-                .Select(x => new
-                {
-                    x.ActivityType,
-                    x.ApplicationName,
-                    x.WebsiteUrl,
-                    x.DurationSeconds,
-                    x.ProductivityCategory
-                })
-                .ToListAsync();
-
-            // Idle is calculated separately.
-            var idleLogs = logs
-                .Where(x =>
-                    string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            var nonIdleLogs = logs
-                .Where(x =>
-                    !string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            int productiveSeconds = nonIdleLogs
-                .Where(x => string.Equals(x.ProductivityCategory, "Productive", StringComparison.OrdinalIgnoreCase))
-                .Sum(x => x.DurationSeconds);
-
-            int unproductiveSeconds = nonIdleLogs
-                .Where(x => string.Equals(x.ProductivityCategory, "Unproductive", StringComparison.OrdinalIgnoreCase))
-                .Sum(x => x.DurationSeconds);
-
-            int neutralSeconds = nonIdleLogs
-                .Where(x => string.Equals(x.ProductivityCategory, "Neutral", StringComparison.OrdinalIgnoreCase))
-                .Sum(x => x.DurationSeconds);
-
-            int idleSeconds = idleLogs.Sum(x => x.DurationSeconds);
-
-            // Build top application and website usage.
-            var applicationUsage = nonIdleLogs
-                .Where(x => !string.IsNullOrWhiteSpace(x.ApplicationName))
-                .GroupBy(x => x.ApplicationName!.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(g => new TopUsageItemDto
-                {
-                    Name = g.Key,
-                    Type = "Application",
-                    DurationSeconds = g.Sum(x => x.DurationSeconds)
-                });
-
-            var websiteUsage = nonIdleLogs
-                .Where(x => !string.IsNullOrWhiteSpace(x.WebsiteUrl))
-                .GroupBy(x => x.WebsiteUrl!.Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(g => new TopUsageItemDto
-                {
-                    Name = g.Key,
-                    Type = "Website",
-                    DurationSeconds = g.Sum(x => x.DurationSeconds)
-                });
-
-            var topUsage = applicationUsage
-                .Concat(websiteUsage)
-                .OrderByDescending(x => x.DurationSeconds)
-                .Take(10)
-                .ToList();
-
-            // Productivity score = productive seconds / total shift seconds × 100.
-            double productivityScore = totalShiftSeconds > 0
-                ? Math.Round((double)productiveSeconds / totalShiftSeconds * 100, 2)
-                : 0;
-
-            return new EmployeePerformanceSummaryDto
-            {
-                EmployeeId = employeeId,
-                Date = startUtc,
-                ShiftStatus = shiftStatus,
-                TotalShiftSeconds = totalShiftSeconds,
-                ProductiveSeconds = productiveSeconds,
-                UnproductiveSeconds = unproductiveSeconds,
-                NeutralSeconds = neutralSeconds,
-                IdleSeconds = idleSeconds,
-                ProductivityScorePercentage = productivityScore,
-                TopApplicationsAndWebsites = topUsage
-            };
+        public Task<EmployeePerformanceSummaryDto> GetEmployeeShiftPerformanceAsync(
+         int employeeId,DateTime date)
+        {
+            return _productivityAnalytics
+                .GetEmployeeShiftPerformanceAsync(employeeId,date);
         }
 
         // ── Employee Activity Log (admin read) ────────────────────────────────────
@@ -1636,96 +1296,14 @@ namespace BiometricSystem.Biometric.Application.Services
 
         // ── Employee Dashboard (date range) ───────────────────────────────────────
 
-        public async Task<EmployeeMonitoringDashboardDto> GetEmployeeDashboardAsync(
-            int employeeId, DateTime from, DateTime to)
+        public Task<EmployeeMonitoringDashboardDto>GetEmployeeDashboardAsync(
+              int employeeId,DateTime from,DateTime to)
         {
-            var employee = await _context.Employees
-                .AsNoTracking()
-                .Include(e => e.Shift)
-                .FirstOrDefaultAsync(e => e.Id == employeeId);
-
-            if (employee == null)
-            {
-                return new EmployeeMonitoringDashboardDto { EmployeeId = employeeId };
-            }
-
-            var fromUtc = DateTime.SpecifyKind(from.Date, DateTimeKind.Utc);
-            var toUtc = DateTime.SpecifyKind(to.Date.AddDays(1), DateTimeKind.Utc);
-
-            var allLogs = await _context.EmployeeActivityLogs
-                .AsNoTracking()
-                .Where(x =>
-                    x.EmployeeId == employeeId &&
-                    x.StartedAtUtc >= fromUtc &&
-                    x.StartedAtUtc < toUtc &&
-                    x.EndedAtUtc != null)
-                .ToListAsync();
-
-            int totalShiftSeconds = employee.Shift != null
-                ? (int)(employee.Shift.FullDayMinHours * 3600)
-                : 28800;
-
-            // Build a daily summary for each date in range.
-            var dailySummaries = new List<EmployeePerformanceSummaryDto>();
-
-            for (var d = fromUtc; d < toUtc; d = d.AddDays(1))
-            {
-                var dayEnd = d.AddDays(1);
-                var dayLogs = allLogs
-                    .Where(x => x.StartedAtUtc >= d && x.StartedAtUtc < dayEnd)
-                    .ToList();
-
-                var idle = dayLogs
-                    .Where(x => string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase))
-                    .Sum(x => x.DurationSeconds);
-
-                var productive = dayLogs
-                    .Where(x =>
-                        !string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(x.ProductivityCategory, "Productive", StringComparison.OrdinalIgnoreCase))
-                    .Sum(x => x.DurationSeconds);
-
-                var unproductive = dayLogs
-                    .Where(x =>
-                        !string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(x.ProductivityCategory, "Unproductive", StringComparison.OrdinalIgnoreCase))
-                    .Sum(x => x.DurationSeconds);
-
-                var neutral = dayLogs
-                    .Where(x =>
-                        !string.Equals(x.ActivityType, "Idle", StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(x.ProductivityCategory, "Neutral", StringComparison.OrdinalIgnoreCase))
-                    .Sum(x => x.DurationSeconds);
-
-                double score = totalShiftSeconds > 0
-                    ? Math.Round((double)productive / totalShiftSeconds * 100, 2)
-                    : 0;
-
-                dailySummaries.Add(new EmployeePerformanceSummaryDto
-                {
-                    EmployeeId = employeeId,
-                    Date = d,
-                    TotalShiftSeconds = totalShiftSeconds,
-                    ProductiveSeconds = productive,
-                    UnproductiveSeconds = unproductive,
-                    NeutralSeconds = neutral,
-                    IdleSeconds = idle,
-                    ProductivityScorePercentage = score,
-                    TopApplicationsAndWebsites = new List<TopUsageItemDto>()
-                });
-            }
-
-            return new EmployeeMonitoringDashboardDto
-            {
-                EmployeeId = employeeId,
-                EmployeeName = employee.FullName ?? string.Empty,
-                EmployeeCode = employee.EmployeeCode,
-                Department = employee.Department ?? string.Empty,
-                ShiftName = employee.Shift?.Name ?? "No Shift",
-                FromDate = fromUtc,
-                ToDate = toUtc.AddDays(-1),
-                DailyPerformance = dailySummaries
-            };
+            return _productivityAnalytics
+                .GetEmployeeDashboardAsync(
+                    employeeId,
+                    from,
+                    to);
         }
 
         // ── Devices ───────────────────────────────────────────────────────────────

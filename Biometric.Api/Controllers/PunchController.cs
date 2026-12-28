@@ -1,5 +1,6 @@
 using BiometricSystem.Biometric.Application.DTOs;
 using BiometricSystem.Biometric.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
@@ -35,6 +36,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             return Ok(await _service.GetByEmployeeAsync(employeeId, date));
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] int? employeeId = null, [FromQuery] DateOnly? date = null)
         {

@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
 using System.Text;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -32,7 +33,6 @@ builder.Services.AddCors(options =>
 });
 
 // signal R
-builder.Services.AddControllers();
 
 builder.Services.AddSignalR(options =>
 {
@@ -127,6 +127,8 @@ builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<ITypingService, TypingService>();
 builder.Services.AddScoped<ICelebrationService, CelebrationService>();
 builder.Services.AddScoped<IFeedbackService, FeedbackService>();
+builder.Services.AddScoped<ProductivityAnalyticsService>();
+builder.Services.AddScoped<ProductivityRuleService>();
 builder.Services.AddScoped<IMonitoringService, MonitoringService>();
 
 // Background Worker to automatically process daily attendance after shifts end
@@ -147,29 +149,31 @@ builder.Services.AddScoped<DeviceAuthenticationService>();
 
 builder.Services.AddHostedService<LiveScreenSessionCleanupService>();
 
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode =
+        StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("LoginPolicy", context =>
+    {
+        var clientIp =
+            context.Connection.RemoteIpAddress?.ToString()
+            ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            clientIp,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
+
 var app = builder.Build();
-
-var liveScreenOptions = app.Services
-    .GetRequiredService<
-        Microsoft.Extensions.Options.IOptions<LiveScreenOptions>>()
-    .Value;
-
-Console.WriteLine("========== LIVE SCREEN DIAGNOSTICS ==========");
-
-Console.WriteLine(
-    $"Environment: {app.Environment.EnvironmentName}");
-
-Console.WriteLine(
-    $"Raw Configuration: " +
-    app.Configuration["LiveScreen:EnableSessionRequests"]);
-
-Console.WriteLine(
-    $"EnableSessionRequests: {liveScreenOptions.EnableSessionRequests}");
-
-Console.WriteLine(
-    $"Enabled: {liveScreenOptions.Enabled}");
-
-Console.WriteLine("=============================================");
 
 
 // Configure the HTTP request pipeline.
@@ -183,6 +187,7 @@ app.UseHttpsRedirection();
 app.UseCors("ReactFrontend");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

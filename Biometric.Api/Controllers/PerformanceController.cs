@@ -54,6 +54,14 @@ namespace BiometricSystem.Biometric.Api.Controllers
             if (from == default || to == default || to < from)
                 return BadRequest(new { message = "Valid date range (from/to) is required." });
 
+            if ((to.Date - from.Date).TotalDays >= 90)
+            {
+                return BadRequest(new
+                {
+                    message = "Report range cannot exceed 90 days."
+                });
+            }
+
             var result = await _monitoringService.GetEmployeeDashboardAsync(employeeId, from, to);
             return Ok(result);
         }

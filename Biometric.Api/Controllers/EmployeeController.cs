@@ -1,9 +1,12 @@
 ﻿using BiometricSystem.Biometric.Application.DTOs;
 using BiometricSystem.Biometric.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin")]
     [ApiController]
     [Route("api/employees")]
     public class EmployeeController: ControllerBase

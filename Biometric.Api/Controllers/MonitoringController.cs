@@ -241,7 +241,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
         [AllowAnonymous]
         [HttpPost("screenshot")]
         [Consumes("multipart/form-data")]
-        //[RequestSizeLimit(6 * 1024 * 1024)]
+        [RequestSizeLimit(6 * 1024 * 1024)]
         public async Task<IActionResult> SaveScreenshot([FromForm] UploadScreenshotFormDto request)
         {
             var token = GetDeviceToken();

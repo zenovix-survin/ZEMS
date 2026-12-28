@@ -1,10 +1,12 @@
 ﻿using BiometricSystem.Biometric.Application.Interfaces;
 using BiometricSystem.Biometric.Domain.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles ="Admin")]
     [Route("api/[controller]")]
     [ApiController]
     public class AttendanceController : ControllerBase
@@ -90,7 +92,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
         }
 
         [HttpPost("process")]
-        public async Task<IActionResult> Process(
+        public async Task<IActionResult> Process(   
     [FromQuery] int employeeId,
     [FromQuery] DateOnly date)
         {

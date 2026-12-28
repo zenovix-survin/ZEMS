@@ -55,10 +55,21 @@ public sealed class LiveScreenController : ControllerBase
 
     [HttpGet("employees")]
     public async Task<IActionResult> GetEmployees(
-        CancellationToken ct)
+    CancellationToken ct)
     {
-        return Ok(
-            await _availability.GetEmployeesAsync(ct));
+        try
+        {
+            var employees =
+                await _availability.GetEmployeesAsync(ct);
+
+            return Ok(employees);
+        }
+        catch (OperationCanceledException)
+            when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            // The client disconnected or cancelled the request.
+            return new EmptyResult();
+        }
     }
 
     [HttpGet("employees/{employeeId:int}")]

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin,Employee")]
     [Route("api/[controller]")]
     [ApiController]
     public class CelebrationController : ControllerBase
@@ -23,7 +24,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
         /// </summary>
         /// 
 
-
+        [Authorize(Roles = "Admin")]
         [HttpPost("publish")]
         public async Task<IActionResult> PublishRecognition(
     [FromBody] PublishRecognitionDto dto)
@@ -71,49 +72,6 @@ namespace BiometricSystem.Biometric.Api.Controllers
                 return NotFound(new { message = ex.Message });
             }
         }
-
-
-        //[HttpPost("employee-of-the-month")]
-        //public async Task<IActionResult> PublishEmployeeOfTheMonth([FromBody] PublishEmployeeOfTheMonthDto dto)
-        //{
-        //    if (!ModelState.IsValid)
-        //    {
-        //        return BadRequest(ModelState);
-        //    }
-
-        //    // If poster info is not explicitly provided, attempt to retrieve from JWT claims
-        //    if (!dto.PostedByEmployeeId.HasValue)
-        //    {
-        //        var empIdClaim = User.FindFirst("EmployeeId")?.Value;
-        //        if (int.TryParse(empIdClaim, out int empId) && empId > 0)
-        //        {
-        //            dto.PostedByEmployeeId = empId;
-        //        }
-        //    }
-
-        //    if (string.IsNullOrWhiteSpace(dto.PostedByName))
-        //    {
-        //        var usernameClaim = User.FindFirst(ClaimTypes.Name)?.Value;
-        //        if (!string.IsNullOrWhiteSpace(usernameClaim))
-        //        {
-        //            dto.PostedByName = usernameClaim;
-        //        }
-        //    }
-
-        //    try
-        //    {
-        //        var result = await _celebrationService.PublishEmployeeOfTheMonthAsync(dto);
-        //        return CreatedAtAction(nameof(GetCelebrationPosts), new { id = result.Id }, result);
-        //    }
-        //    catch (ArgumentException ex)
-        //    {
-        //        return BadRequest(new { message = ex.Message });
-        //    }
-        //    catch (InvalidOperationException ex)
-        //    {
-        //        return NotFound(new { message = ex.Message });
-        //    }
-        //}
 
 
         /// <summary>

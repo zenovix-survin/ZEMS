@@ -1,9 +1,11 @@
 using System.Threading.Tasks;
 using BiometricSystem.Biometric.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin")]
     [Route("api/[controller]")]
     [ApiController]
     public class AdminTypingController : ControllerBase
