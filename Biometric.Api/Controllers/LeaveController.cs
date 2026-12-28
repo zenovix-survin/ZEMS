@@ -97,6 +97,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpGet("requests")]
         [HttpGet("all-requests")]
         public async Task<IActionResult> GetAllRequests(

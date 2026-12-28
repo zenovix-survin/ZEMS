@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Employee")]
     [Route("api/[controller]")]
     [ApiController]
     public class MyAttendanceController : ControllerBase
@@ -134,7 +135,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             {
                 return Unauthorized(new
                 {
-                    message = "Employee ID not associated with current account. Please log in via /api/auth/login or provide a valid Bearer token."
+                    message = "Employee ID not associated with current account.provide a valid Bearer token."
                 });
             }
 

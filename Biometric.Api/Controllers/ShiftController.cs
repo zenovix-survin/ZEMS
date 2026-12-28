@@ -1,10 +1,12 @@
 ﻿using BiometricSystem.Biometric.Application.DTOs;
 using BiometricSystem.Biometric.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin,Employee")]
     [Route("api/[controller]")]
     [ApiController]
     public class ShiftController : ControllerBase
@@ -22,7 +24,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             return Ok(await _service.GetAllAsync());
         }
 
-
+        [Authorize(Roles = "Admin")]
         [HttpPost]
         public async Task<IActionResult> Create(CreateShiftDto dto)
         {
@@ -38,6 +40,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(
             int id,
@@ -59,6 +62,7 @@ namespace BiometricSystem.Biometric.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Deactivate(int id)
         {

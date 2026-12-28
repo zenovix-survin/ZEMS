@@ -1,10 +1,12 @@
 ﻿using BiometricSystem.Biometric.Application.Data;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin,Employee")]
     [Route("api/[controller]")]
     [ApiController]
     public class DirectoryController : ControllerBase

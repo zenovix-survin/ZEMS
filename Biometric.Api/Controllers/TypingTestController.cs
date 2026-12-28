@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
+    [Authorize(Roles = "Admin,Employee")]
     [Route("api/[controller]")]
     [ApiController]
     public class TypingTestController : ControllerBase

@@ -1,13 +1,14 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 using BiometricSystem.Biometric.Application.Data;
 using BiometricSystem.Biometric.Application.DTOs;
 using BiometricSystem.Biometric.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
 
 namespace BiometricSystem.Biometric.Api.Controllers
 {
@@ -24,9 +25,10 @@ namespace BiometricSystem.Biometric.Api.Controllers
             _config = config;
         }
 
-    
+
 
         // 2. Single Login Endpoint for Both Admins and Employees
+        [EnableRateLimiting("LoginPolicy")]
         [AllowAnonymous]
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginDto dto)

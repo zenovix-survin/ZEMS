@@ -153,6 +153,17 @@
             public int UnproductiveSeconds { get; set; }
             public int NeutralSeconds { get; set; }
             public int IdleSeconds { get; set; }
+            public int ActiveSeconds { get; set; }
+
+            public int UnclassifiedSeconds { get; set; }
+
+            public int TotalTrackedSeconds { get; set; }
+
+            public int UnobservedSeconds { get; set; }
+
+            public double ClassificationCoveragePercentage { get; set; }
+
+            public double? ProductiveActivePercentage { get; set; }
             public double ProductivityScorePercentage { get; set; }
             public List<TopUsageItemDto> TopApplicationsAndWebsites { get; set; } = new();
         }
@@ -221,8 +232,8 @@
             public int ActivityUploadBatchSize { get; set; } = 100;
 
             // Privacy
-            public bool ShowTrayIcon { get; set; } = true;
-            public bool ShowStartupNotification { get; set; } = true;
+            public bool ShowTrayIcon { get; set; } = false;
+            public bool ShowStartupNotification { get; set; } = false;
         }
 
         // ── Device list ──────────────────────────────────────────────────────────
